@@ -1,8 +1,9 @@
-# Artistry Route
+# Routes
 
-Installable web app (PWA) for Artistry Pavers LLC to plan site visits.
+Installable web app (PWA) for Artistry Pavers LLC to plan site visits. The app's name on the home screen and in the interface is **Routes**. The GitHub repo and Pages URL stay `artistry-route` / `https://artistry-suite.github.io/artistry-route/` so existing installs and the shared `artistry-suite-connection` key keep working. Sheet writes still use Added By / Last Updated By = `Route`.
 
-Live (once published): https://artistry-suite.github.io/artistry-route/
+
+Live: https://artistry-suite.github.io/artistry-route/
 
 - **Route Planner**: client fields (Name, Street, City, State, Zip, Phone, Email) plus a short visit note.
   "Pick client from list" reads the Artistry Suite Data sheet (newest first); typing a client by hand always works.
@@ -16,6 +17,7 @@ Live (once published): https://artistry-suite.github.io/artistry-route/
 - **Create Route**: Google Maps directions link from the current location through the Active stops in order. Google allows 9 waypoints
   plus the destination per link, so longer days are split into several links.
 - **Archive**: archived visits with the visited date, newest first; Restore sends a visit back to Pending.
+- **v1.2**: The home-screen and in-app name is Routes (new icon, cream background with a green dotted route to a red pin). Repo and URL are unchanged.
 - **Settings**: language (EN/ES), Dark/Light, sound, call button (Ask / Phone / Google Voice), Client list connection, Backup & Restore, version.
 
 ## Client list connection

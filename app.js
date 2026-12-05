@@ -1,7 +1,7 @@
 /* Artistry Route — plan site visits: client list, Pending / Active visits, map, Google Maps route */
 (function () {
   "use strict";
-  var APP_VERSION = "v1.1";
+  var APP_VERSION = "v1.2";
   var APP_NAME = "Route";                       // addedBy / updatedBy on every sheet write
   var SETTINGS_KEY = "route-settings";
   var SUITE_CONN_KEY = "artistry-suite-connection"; // shared with the other Artistry apps on this origin
@@ -65,7 +65,7 @@
       backup: "Backup & Restore", backupBtn: "Back Up Visits", restoreBtn: "Restore From File",
       backupNote: "The backup has your visits only. The connection key is never included.",
       backupCount: "Saved on this phone: {p} pending, {a} active, {r} archived.", backupNone: "There are no visits to back up yet.",
-      backupDone: "Backup file created", restoreDone: "Restored {n} visits", restoreBad: "That file isn't an Artistry Route backup.",
+      backupDone: "Backup file created", restoreDone: "Restored {n} visits", restoreBad: "That file isn't a Routes backup.",
       pickClient: "Pick client from list", pickSearchPh: "Search by name or street", close: "Close",
       pickNeedSetup: "The client list isn't connected yet. Go to Settings > Client list connection and enter the URL and key. You can keep typing the client by hand until then.",
       goSettings: "Open Settings", pickLoading: "Loading clients…", pickNone: "No clients match.", pickEmpty: "The list is empty.",
@@ -128,7 +128,7 @@
       backup: "Respaldo y Restauración", backupBtn: "Respaldar Visitas", restoreBtn: "Restaurar Desde Archivo",
       backupNote: "El respaldo solo tiene sus visitas. La clave de conexión nunca se incluye.",
       backupCount: "Guardadas en este teléfono: {p} pendientes, {a} activas, {r} archivadas.", backupNone: "Todavía no hay visitas para respaldar.",
-      backupDone: "Archivo de respaldo creado", restoreDone: "Se restauraron {n} visitas", restoreBad: "Ese archivo no es un respaldo de Artistry Route.",
+      backupDone: "Archivo de respaldo creado", restoreDone: "Se restauraron {n} visitas", restoreBad: "Ese archivo no es un respaldo de Routes.",
       pickClient: "Elegir cliente de la lista", pickSearchPh: "Buscar por nombre o calle", close: "Cerrar",
       pickNeedSetup: "La lista de clientes aún no está conectada. Vaya a Ajustes > Conexión de la lista de clientes e ingrese la URL y la clave. Mientras tanto puede escribir el cliente a mano.",
       goSettings: "Abrir Ajustes", pickLoading: "Cargando clientes…", pickNone: "Ningún cliente coincide.", pickEmpty: "La lista está vacía.",
@@ -1116,7 +1116,7 @@
     readSharedConnection();
     if (document.activeElement !== $("sheet-url")) $("sheet-url").value = conn.url || "";
     if (document.activeElement !== $("sheet-key")) $("sheet-key").value = conn.key || "";
-    $("version-label").textContent = "Artistry Route · " + APP_VERSION;
+    $("version-label").textContent = "Routes · " + APP_VERSION;
   }
   $("view-settings").addEventListener("click", function (e) {
     var b = e.target.closest("[data-setting]"); if (!b) return;

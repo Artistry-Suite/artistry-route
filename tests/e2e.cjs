@@ -124,6 +124,9 @@ async function main() {
   {
     const { ctx, page } = await newPage();
     await shot(page, '01-main-screen.png');
+    check('start screen logo is Routes and the version is v1.2', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.2');
+    const title = await page.title();
+    check('document title is Routes', title === 'Routes');
     const n0 = sheetLog.length;
     await go(page, 'go-planner');
     await page.click('#pick-btn'); await sleep(200);
@@ -608,7 +611,7 @@ async function main() {
     check('installed app shell loads offline (service worker)', okOffline);
     await c2.setOffline(false);
     const man = await (await fetch(BASE + 'manifest.webmanifest')).json();
-    check('manifest is installable (name, icons 192/512, standalone)', man.name === 'Artistry Route' && man.display === 'standalone' && man.icons.length === 2);
+    check('manifest is installable (name Routes, icons 192/512 any+maskable, standalone)', man.name === 'Routes' && man.short_name === 'Routes' && man.display === 'standalone' && man.icons.length === 4);
     await c2.close();
   }
 
