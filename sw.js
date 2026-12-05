@@ -1,4 +1,4 @@
-const CACHE = "artistry-route-v1-0";
+const CACHE = "artistry-route-v1-1";
 const ASSETS = [
   "./", "./index.html", "./style.css", "./app.js", "./manifest.webmanifest", "./favicon.ico",
   "./icons/favicon-32.png", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png",

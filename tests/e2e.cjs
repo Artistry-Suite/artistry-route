@@ -1,3 +1,4 @@
+// Artistry Route end-to-end tests (v1.1: + Photon autocomplete mock, FL default, right-side handle, Mike's geocode ladder)
 // Artistry Route end-to-end tests (Playwright, phone viewport) against a MOCKED Apps Script endpoint.
 // Run: NODE_PATH=<dir with playwright> node tests/e2e.cjs   (SHOTS=<dir> to save screenshots)
 // Never calls the real script: the app is pointed at https://mock-gas.invalid/... which is intercepted here,
@@ -38,10 +39,24 @@ async function main() {
   const browser = await chromium.launch();
   const env = makeEnv(seedRows(40), { key: KEY });
   const sheetLog = []; let offline = false; const forbidden = [];
-  const geoTimes = []; const geoAsked = []; const tileMemo = new Map();
+  const geoTimes = []; const geoAsked = []; const tileMemo = new Map(); const photonLog = []; let photonFail = false, nomDown = false;
 
+  const feat = (lon, lat, p) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: Object.assign({ countrycode: 'US', state: 'Florida' }, p) });
+  function photonFor(q, bbox) {
+    q = q.toLowerCase(); const f = [];
+    if (/hood/.test(q)) f.push(
+      feat(-80.1022, 26.8642, { type: 'house', housenumber: '4410', street: 'Hood Road', city: 'Palm Beach Gardens', postcode: '33410' }),
+      feat(-80.1285, 26.8653, { type: 'street', name: 'Hood Road', city: 'Palm Beach Gardens', postcode: '33418' }),
+      feat(175.57, -40.35, { type: 'house', housenumber: '4410', street: 'Hood Road', city: 'Palmerston North', postcode: '4412', countrycode: 'NZ', state: 'Manawatu' }),
+      ...(bbox ? [] : [feat(-122.9, 45.5, { type: 'street', name: 'Hood Road', city: 'Portland', postcode: '97201', state: 'Oregon' })]));
+    if (/photon fallback/.test(q)) f.push(feat(-80.12, 26.93, { type: 'house', housenumber: '500', street: 'Photon Fallback Way', city: 'Jupiter', postcode: '33458' }));
+    if (/green/.test(q)) for (let i = 0; i < 7; i++) f.push(feat(-80.1 - i / 100, 26.8, { type: 'house', housenumber: '12' + i, street: 'Green Ave ' + i, city: 'Jupiter', postcode: '33458' }));
+    return { type: 'FeatureCollection', features: f };
+  }
   function geoFor(q) {
-    if (/nowhere/i.test(q)) return [];
+    if (/nowhere|photon fallback/i.test(q)) return [];
+    // Real Nominatim behaviour for Mike's address: OSM calls the area "Florida Gardens", so a query that also names "Lake Worth" finds nothing
+    if (/west palm ave/i.test(q)) return /lake worth/i.test(q) ? [] : [{ lat: '26.60695', lon: '-80.16746', display_name: (/^\s*67\b/.test(q) ? '67, ' : '') + 'West Palm Avenue, Florida Gardens, Palm Beach County, Florida, 33467, United States' }];
     const CENTRES = { 'palm beach gardens': [26.8234, -80.1387], 'jupiter inlet colony': [26.9473, -80.0756], 'jupiter': [26.9342, -80.0942], 'north palm beach': [26.8176, -80.0820],
       'tequesta': [26.9709, -80.1281], 'juno beach': [26.8798, -80.0534], 'west palm beach': [26.7153, -80.0534], 'wellington': [26.6618, -80.2684], 'lake worth': [26.6168, -80.0684] };
     let h = 0; for (const c of q) h = (h * 31 + c.charCodeAt(0)) >>> 0;
@@ -54,7 +69,7 @@ async function main() {
       userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
       serviceWorkers: opts.sw ? 'allow' : 'block'
     });
-    await ctx.addInitScript(() => { window.__rtNoOpen = true; });
+    await ctx.addInitScript(() => { window.__rtNoOpen = true; window.__nomT = []; const f = window.fetch; window.fetch = function (u) { try { if (String(u).indexOf('nominatim.openstreetmap.org') >= 0) window.__nomT.push(Date.now()); } catch (e) {} return f.apply(this, arguments); }; });
     if (opts.init) await ctx.addInitScript(opts.init.fn, opts.init.arg);
     await ctx.route('https://script.google.com/**', r => { forbidden.push(r.request().url()); r.abort(); });
     await ctx.route('https://mock-gas.invalid/**', async route => {
@@ -64,7 +79,13 @@ async function main() {
       sheetLog.push({ ...p, client: p.client ? JSON.parse(p.client) : undefined, reply });
       route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(reply) });
     });
+    await ctx.route('https://photon.komoot.io/**', route => {
+      const u = new URL(route.request().url()); photonLog.push({ q: u.searchParams.get('q'), params: Object.fromEntries(u.searchParams.entries()), t: Date.now() });
+      if (photonFail) return route.abort('internetdisconnected');
+      route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(photonFor(u.searchParams.get('q'), u.searchParams.has('bbox'))) });
+    });
     await ctx.route('https://nominatim.openstreetmap.org/**', route => {
+      if (nomDown) return route.abort('internetdisconnected');
       const q = new URL(route.request().url()).searchParams.get('q'); geoTimes.push(Date.now()); geoAsked.push(q);
       route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(geoFor(q)) });
     });
@@ -317,8 +338,9 @@ async function main() {
   check('map shows one pin per Active address', pins === act - 1, `${pins} pins for ${act} active (1 address not found) — "${mapStatus}"`);
   const nopin = await page.textContent('#active-list');
   check('an address that cannot be geocoded shows the row without a pin and a small note', /Not found on the map/.test(nopin));
-  const gaps = geoTimes.slice(1).map((t, i) => t - geoTimes[i]);
-  check('Nominatim requests are spaced at least 1 second apart', gaps.every(g => g >= 1000), `gaps ms: ${gaps.join(', ')}`);
+  const nomT = await page.evaluate(() => window.__nomT); const gaps = nomT.slice(1).map((t, i) => t - nomT[i]);
+  check('an unfound address is tried in several forms before giving up', geoAsked.filter(q => /nowhere/i.test(q)).length >= 3, geoAsked.filter(q => /nowhere/i.test(q)).join(' | '));
+  check('Nominatim requests (measured in the browser) are spaced at least 1 second apart', gaps.length >= 3 && gaps.every(g => g >= 1050), `gaps ms: ${gaps.join(', ')}`);
   await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(400);
   await shot(page, '04-active-visits-map.png');
   await page.evaluate(() => document.getElementById('map').scrollIntoView({ block: 'center' })); await sleep(300);
@@ -338,7 +360,8 @@ async function main() {
   // geocode cache: reload, no new lookups for known addresses
   const askedBefore = geoAsked.length;
   await page.reload(); await sleep(300); await go(page, 'go-planner'); await sleep(1500);
-  check('geocoded addresses are cached (no repeat lookups after reload)', geoAsked.length === askedBefore, `${geoAsked.length - askedBefore} new lookups`);
+  const newLookups = geoAsked.slice(askedBefore).filter(q => !/nowhere/i.test(q));
+  check('geocoded addresses are cached (no repeat lookups after reload; only the earlier miss is retried)', newLookups.length === 0, `${newLookups.length} new lookups, ${geoAsked.length - askedBefore} incl. retry of the unfound address`);
 
   // call chooser
   const callBtn = page.locator('#active-list [data-call]').first();
@@ -438,6 +461,141 @@ async function main() {
   await shot(page, '09c-main-screen-light.png');
   await go(page, 'go-settings'); await page.click('[data-setting="theme"][data-value="dark"]'); await sleep(200);
   await ctx.close();
+
+
+  /* ===== 4b. v1.1: right-side handle, FL default, autocomplete, Mike's address ===== */
+  {
+    const { ctx: c3, page: p3 } = await newPage({ init: connInit });
+    await go(p3, 'go-planner');
+    check('State is pre-filled with FL (and still editable)', (await p3.inputValue('#state')) === 'FL' && (await p3.getAttribute('#state', 'placeholder')) === 'FL');
+    await p3.fill('#state', 'GA'); check('State can be changed', (await p3.inputValue('#state')) === 'GA'); await p3.fill('#state', 'FL');
+
+    // --- autocomplete ---
+    const n0 = photonLog.length;
+    await p3.click('#street'); await p3.type('#street', '44', { delay: 40 }); await sleep(600);
+    check('no suggestions before 3 characters', photonLog.length === n0 && !(await p3.isVisible('#sugg')));
+    await p3.type('#street', '10 hood', { delay: 60 }); // fast typing: 7 more characters
+    await p3.waitForSelector('#sugg .sugg-item', { timeout: 4000 }); await sleep(200);
+    const calls = photonLog.slice(n0);
+    check('suggestions are debounced (one Photon call for the whole burst of typing)', calls.length === 1 && calls[0].q === '4410 hood', `${calls.length} call(s): ${calls.map(c => c.q).join(' | ')}`);
+    const pp = calls[0].params;
+    check('Photon request is biased to Palm Beach Gardens, limited, and prefers Florida', pp.lat === '26.82' && pp.lon === '-80.14' && /^\d+$/.test(pp.limit) && !!pp.bbox && /photon\.komoot\.io\/api\//.test(await p3.evaluate(() => window.__rt.photonUrl ? window.__rt.photonUrl('x', 5, true) : 'https://photon.komoot.io/api/')));
+    const sug = await p3.$$eval('#sugg .sugg-item', els => els.map(e => e.innerText.replace(/\n/g, ' | ')));
+    check('suggestions are US only (non-US results dropped) and at most 5', sug.length >= 2 && sug.length <= 5 && sug.every(x => !/Palmerston/.test(x)), sug.join('  //  '));
+    check('street-only results get the typed house number', sug.some(x => /^4410 Hood Road \| Palm Beach Gardens, FL 33418/.test(x)), sug.join(' // '));
+    await shot(p3, '10-planner-address-suggestions.png');
+    await p3.click('#sugg .sugg-item >> nth=0'); await sleep(200);
+    const filled = await p3.evaluate(() => ['street', 'city', 'state', 'zip'].map(id => document.getElementById(id).value));
+    check('tapping a suggestion fills Street, City, State (2 letters) and Zip', JSON.stringify(filled) === JSON.stringify(['4410 Hood Road', 'Palm Beach Gardens', 'FL', '33410']), filled.join(' | '));
+    check('suggestion list closes after a tap', !(await p3.isVisible('#sugg')));
+    await p3.fill('#client', 'Autocomplete Alex'); await p3.fill('#phone', '5615550142');
+    const asked0 = geoAsked.length;
+    await p3.click('#add-btn'); await waitSync(p3, /Saved to sheet/);
+    let av = JSON.parse(await ls(p3, 'route-visits')).find(v => v.name === 'Autocomplete Alex');
+    check('the visit stores lat/lon from the suggestion', av && Math.abs(av.lat - 26.8642) < 1e-6 && Math.abs(av.lon + 80.1022) < 1e-6 && av.geoApprox === false, JSON.stringify([av && av.lat, av && av.lon]));
+    check('the sheet row gets the split address from the suggestion (state FL)', (() => { const r = env.grid.find(r => r[1] === 'Autocomplete Alex'); return r && r[2] === '4410 Hood Road' && r[3] === 'Palm Beach Gardens' && r[4] === 'FL' && r[5] === '33410'; })());
+    // move to Active -> pin without any geocode request for it
+    await p3.click('#pending-list .vrow:has-text("Autocomplete Alex") >> [data-menu]'); await p3.click('#menu button:has-text("Move to Active")'); await sleep(500);
+    await p3.evaluate(() => document.getElementById('map').scrollIntoView({ block: 'center' })); await sleep(1200);
+    check('map pin uses the stored coordinates with no separate geocode', (await p3.$$eval('#map .pin', e => e.length)) === 1 && !geoAsked.slice(asked0).some(q => /4410 hood/i.test(q)), `new geocode lookups: ${geoAsked.slice(asked0).length}`);
+    // editing the street drops the stored coordinates (they no longer match)
+    await p3.click('#active-list .vrow >> nth=0 >> [data-menu]'); await p3.click('#menu button:has-text("Open / Edit")'); await sleep(300);
+    await p3.fill('#street', '4411 Hood Road'); await p3.click('#add-btn'); await sleep(400);
+    av = JSON.parse(await ls(p3, 'route-visits')).find(v => v.name === 'Autocomplete Alex');
+    check('changing the address by hand drops the stored coordinates (it is geocoded again)', av && av.lat === undefined);
+    // street-only suggestion -> approximate pin flagged
+    await p3.fill('#street', ''); await p3.fill('#city', ''); await p3.fill('#zip', '');
+    await p3.type('#street', '77 hood', { delay: 40 }); await p3.waitForSelector('#sugg .sugg-item'); 
+    await p3.click('#sugg .sugg-item:has-text("33418")'); await sleep(150);
+    check('street-level suggestion keeps the typed house number', (await p3.inputValue('#street')) === '77 Hood Road' && (await p3.inputValue('#zip')) === '33418');
+    // manual typing + Photon failing: nothing breaks
+    photonFail = true;
+    await p3.fill('#street', ''); await p3.type('#street', '500 offline st', { delay: 30 }); await sleep(900);
+    check('if suggestions fail (offline) nothing breaks and no list shows', !(await p3.isVisible('#sugg')) && (await p3.inputValue('#street')) === '500 offline st');
+    await p3.fill('#client', 'Typed By Hand'); await p3.fill('#city', 'Jupiter'); await p3.fill('#zip', '33458');
+    await p3.click('#add-btn'); await sleep(400);
+    check('manual typing still adds the visit with the sheet sync (state FL sent for a new client)', (() => { const r = env.grid.find(r => r[1] === 'Typed By Hand'); return !!r && r[4] === 'FL'; })());
+    photonFail = false;
+    const fl = lastUpsert(); check('new-client upsert carries state FL and updatedBy Route', fl.client.state === 'FL' && fl.client.updatedBy === 'Route');
+
+    for (const n of ['Pending Pat', 'Pending Pam']) { await fill(p3, { name: n, street: '8 Row Test Ln', city: 'Jupiter', zip: '33458', phone: '5615550111', note: 'Row test' }); await p3.click('#add-btn'); await sleep(300); }
+    // --- right-side handle (Pending + Active) ---
+    await p3.evaluate(() => document.getElementById('pending-section').scrollIntoView({ block: 'start' })); await sleep(200);
+    async function handleLayout(sel) {
+      return p3.evaluate(sel => { const row = document.querySelector(sel); const r = x => row.querySelector(x).getBoundingClientRect(), rr = row.getBoundingClientRect();
+        const h = r('.handle'), m = r('.rbtn.more'), t = r('.txt'); return { rowRight: rr.right, rowLeft: rr.left, h: [h.left, h.right, h.width], m: [m.left, m.right], t: [t.left, t.right] }; }, sel);
+    }
+    const pl = await handleLayout('#pending-list .vrow');
+    check('Pending: drag handle is on the RIGHT edge, ⋮ menu to its left, no overlap', pl.h[0] > pl.t[1] - 2 && pl.m[1] <= pl.h[0] + 0.5 && pl.m[0] > pl.t[0] && pl.rowRight - pl.h[1] < 6 && pl.h[2] >= 44, JSON.stringify(pl));
+    await shot(p3, '11-pending-right-handle.png');
+    await p3.click('#pending-list .vrow >> nth=0 >> [data-menu]'); await p3.click('#menu button:has-text("Move to Active")'); await sleep(300);
+    const al = await handleLayout('#active-list .vrow');
+    const calls2 = await p3.evaluate(() => { const row = document.querySelector('#active-list .vrow'); const c = row.querySelector('.rbtn.call'); const m = row.querySelector('.rbtn.more').getBoundingClientRect(), h = row.querySelector('.handle').getBoundingClientRect(); return { call: c ? c.getBoundingClientRect().right : null, mLeft: m.left, hLeft: h.left }; });
+    check('Active: handle on the right, call and ⋮ buttons left of it, none overlapping', al.h[0] > al.t[1] - 2 && al.m[1] <= al.h[0] + 0.5 && (calls2.call == null || calls2.call <= calls2.mLeft + 0.5) && al.rowRight - al.h[1] < 6, JSON.stringify(al));
+    await p3.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(600);
+    await shot(p3, '12-active-right-handle.png');
+    // touch drag from the right-side handle
+    const cdp3 = await c3.newCDPSession(p3);
+    const hb = await p3.locator('#pending-list .vrow >> nth=0 >> .handle').boundingBox();
+    await p3.evaluate(() => document.getElementById('pending-section').scrollIntoView({ block: 'start' })); await sleep(300);
+    const a1 = await p3.locator('#pending-list .vrow >> nth=0 >> .handle').boundingBox(), b1 = await p3.locator('#active-list').boundingBox();
+    const nAct = await p3.$$eval('#active-list .vrow', e => e.length);
+    await cdp3.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: a1.x + a1.width / 2, y: a1.y + a1.height / 2 }] });
+    for (let i = 1; i <= 16; i++) { await cdp3.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: a1.x + a1.width / 2 - 100 * i / 16, y: a1.y + a1.height / 2 + (b1.y + b1.height - a1.y - a1.height / 2) * i / 16 }] }); await sleep(30); }
+    await sleep(150); await cdp3.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(500);
+    check('touch drag from the right-side handle moves a Pending visit into Active', (await p3.$$eval('#active-list .vrow', e => e.length)) === nAct + 1);
+    // long-press archive still works with the handle on the right
+    await p3.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(300);
+    const bb3 = await p3.locator('#active-list .vrow >> nth=0 >> .txt').boundingBox();
+    await cdp3.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bb3.x + 30, y: bb3.y + bb3.height / 2 }] }); await sleep(800);
+    await cdp3.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(250);
+    check('long-press still shows Archive (handle on the right)', (await p3.$$eval('#menu:not(.hidden) button', e => e.map(x => x.textContent))).join() === 'Archive');
+    await p3.keyboard.press('Escape'); await p3.mouse.click(5, 300); await sleep(200);
+    await c3.close();
+  }
+
+  {
+    /* --- Mike Bergeron (C-0002 in the real sheet): 67 West Palm Ave, Lake Worth, FL 33467 --- */
+    const { ctx: c4, page: p4 } = await newPage({ init: connInit });
+    await go(p4, 'go-planner');
+    const asked1 = geoAsked.length;
+    await fill(p4, { name: 'Mike Bergeron', street: '67 West Palm Ave', city: 'Lake Worth', state: 'FL', zip: '33467', phone: '', note: 'Mike' });
+    await p4.click('#add-btn'); await sleep(500);
+    await p4.click('#pending-list .vrow:has-text("Mike") >> [data-menu]'); await p4.click('#menu button:has-text("Move to Active")');
+    await p4.evaluate(() => document.getElementById('map').scrollIntoView({ block: 'center' }));
+    for (let i = 0; i < 30 && (await p4.$$eval('#map .pin', e => e.length)) < 1; i++) await sleep(500);
+    const mikeAsked = geoAsked.slice(asked1).filter(q => /west palm ave/i.test(q));
+    check("Mike's address (full address misses in OSM because OSM calls the area Florida Gardens) is found by the no-city fallback", (await p4.$$eval('#map .pin', e => e.length)) === 1 && mikeAsked.length >= 2 && /lake worth/i.test(mikeAsked[0]) && !/lake worth/i.test(mikeAsked[1]), mikeAsked.join(' | '));
+    const gm = JSON.parse(await ls(p4, 'route-geocode'))['67 west palm ave, lake worth, fl 33467'];
+    check('and the pin is exact (house-level), cached', gm && gm.src === 'nominatim' && gm.approx === false, JSON.stringify(gm));
+    // Photon fallback when Nominatim misses entirely
+    await fill(p4, { name: 'Photon Fred', street: '500 Photon Fallback Way', city: 'Jupiter', state: 'FL', zip: '33458', note: '' });
+    await p4.click('#add-btn'); await sleep(400);
+    await p4.click('#pending-list .vrow:has-text("Photon Fred") >> [data-menu]'); await p4.click('#menu button:has-text("Move to Active")');
+    for (let i = 0; i < 40 && (await p4.$$eval('#map .pin', e => e.length)) < 2; i++) await sleep(500);
+    const gp = JSON.parse(await ls(p4, 'route-geocode'))['500 photon fallback way, jupiter, fl 33458'];
+    check('if Nominatim misses, Photon is asked and its pin is used', (await p4.$$eval('#map .pin', e => e.length)) === 2 && gp && gp.src === 'photon', JSON.stringify(gp));
+    // retry: Nominatim unreachable when added, pin appears after the phone is back online
+    nomDown = true;
+    await fill(p4, { name: 'Retry Rita', street: '12 Green Ave', city: 'Jupiter', state: 'FL', zip: '33458', note: '' });
+    await p4.click('#add-btn'); await sleep(400);
+    await p4.click('#pending-list .vrow:has-text("Retry Rita") >> [data-menu]'); await p4.click('#menu button:has-text("Move to Active")'); await sleep(3500);
+    const before = await p4.$$eval('#map .pin', e => e.length);
+    nomDown = false; await p4.evaluate(() => window.dispatchEvent(new Event('online')));
+    for (let i = 0; i < 20 && (await p4.$$eval('#map .pin', e => e.length)) <= before; i++) await sleep(500);
+    check('visits without coordinates are retried when the phone is back online (pin appears)', (await p4.$$eval('#map .pin', e => e.length)) === before + 1, `${before} -> ${await p4.$$eval('#map .pin', e => e.length)}`);
+    // ...and when the app opens
+    nomDown = true;
+    await fill(p4, { name: 'Reopen Rex', street: '14 Green Ave', city: 'Jupiter', state: 'FL', zip: '33458', note: '' });
+    await p4.click('#add-btn'); await sleep(400);
+    await p4.click('#pending-list .vrow:has-text("Reopen Rex") >> [data-menu]'); await p4.click('#menu button:has-text("Move to Active")'); await sleep(3000);
+    nomDown = false; await p4.reload(); await sleep(500); await go(p4, 'go-planner');
+    for (let i = 0; i < 20 && (await p4.$$eval('#map .pin', e => e.length)) < 4; i++) await sleep(500);
+    check('visits without coordinates are retried when the app opens (pin appears)', (await p4.$$eval('#map .pin', e => e.length)) === 4);
+    await p4.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(800);
+    await shot(p4, '13-mike-pin-on-map.png');
+    await c4.close();
+  }
 
   /* ===== 5. PWA: service worker + offline app shell ===== */
   {

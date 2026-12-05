@@ -48,7 +48,8 @@
       <label class="lbl second" for="client" data-i18n="clientName">Name</label>
       <input class="field" id="client" type="text" autocomplete="name" autocapitalize="words" enterkeyhint="next" data-i18n-ph="clientPh" placeholder="e.g. John Smith">
       <label class="lbl second" for="street" data-i18n="street">Street</label>
-      <input class="field" id="street" type="text" autocomplete="street-address" autocapitalize="words" enterkeyhint="next" data-i18n-ph="streetPh" placeholder="e.g. 123 Green Ave">
+      <input class="field" id="street" type="text" autocomplete="street-address" autocapitalize="words" enterkeyhint="next" data-i18n-ph="streetPh" placeholder="e.g. 123 Green Ave" aria-autocomplete="list" aria-controls="sugg">
+      <div id="sugg" class="sugg hidden" role="listbox"></div>
       <label class="lbl second" for="city" data-i18n="city">City</label>
       <input class="field" id="city" type="text" autocomplete="address-level2" autocapitalize="words" enterkeyhint="next" data-i18n-ph="cityPh" placeholder="e.g. Palm Beach Gardens">
       <div class="grid2">

@@ -1,7 +1,7 @@
 /* Artistry Route — plan site visits: client list, Pending / Active visits, map, Google Maps route */
 (function () {
   "use strict";
-  var APP_VERSION = "v1.0";
+  var APP_VERSION = "v1.1";
   var APP_NAME = "Route";                       // addedBy / updatedBy on every sheet write
   var SETTINGS_KEY = "route-settings";
   var SUITE_CONN_KEY = "artistry-suite-connection"; // shared with the other Artistry apps on this origin
@@ -11,8 +11,8 @@
   var GEO_KEY = "route-geocode";
   var MAX_PENDING = 15;
   var MAX_WAYPOINTS = 9;                        // Google Maps URL limit: 9 waypoints + 1 destination per link
-  var GEO_FAIL_RETRY_MS = 3 * 24 * 3600 * 1000; // retry an address Nominatim couldn't find after 3 days
-  var VOICE_PKG = "com.google.android.apps.googlevoice";
+    var VOICE_PKG = "com.google.android.apps.googlevoice";
+  var DEFAULT_STATE = "FL";                     // Victor asked for Florida pre-filled in this app (overrides the blank-state rule)
   var HOME_VIEW = [26.8234, -80.1387];          // Palm Beach Gardens
 
   /* ---------------- UI text ---------------- */
@@ -45,7 +45,8 @@
       openEdit: "Open / Edit", del: "Delete", toActive: "Move to Active", toPending: "Move to Pending", archiveIt: "Archive",
       confirmDelete: "Delete the visit for {name}? The client stays in the client list.", deleted: "Visit deleted",
       archived: "Archived · visited {date}", restored: "Back in Pending Visits: {name}",
-      noPin: "Not found on the map", findingPin: "Finding on map…", noStreet: "No street, so no pin",
+      noPin: "Not found on the map", approxPin: "Approximate pin (street only)",
+      sugAttrib: "Suggestions: Photon · © OpenStreetMap contributors", findingPin: "Finding on map…", noStreet: "No street, so no pin",
       mapTitle: "Map", mapEmpty: "Drag visits into Active Visits to see them on the map.",
       mapCount: "{n} of {total} active visits on the map.", mapMissing: " {m} couldn't be placed (see the note on the visit).",
       mapFinding: "Finding addresses on the map…", mapOffline: "The map needs an internet connection. Your lists still work offline.",
@@ -107,7 +108,8 @@
       openEdit: "Abrir / Editar", del: "Borrar", toActive: "Mover a Activas", toPending: "Mover a Pendientes", archiveIt: "Archivar",
       confirmDelete: "¿Borrar la visita de {name}? El cliente sigue en la lista de clientes.", deleted: "Visita borrada",
       archived: "Archivada · visitada {date}", restored: "De vuelta en Pendientes: {name}",
-      noPin: "No se encontró en el mapa", findingPin: "Buscando en el mapa…", noStreet: "Sin calle, sin marcador",
+      noPin: "No se encontró en el mapa", approxPin: "Marcador aproximado (solo la calle)",
+      sugAttrib: "Sugerencias: Photon · © colaboradores de OpenStreetMap", findingPin: "Buscando en el mapa…", noStreet: "Sin calle, sin marcador",
       mapTitle: "Mapa", mapEmpty: "Arrastre visitas a Visitas Activas para verlas en el mapa.",
       mapCount: "{n} de {total} visitas activas en el mapa.", mapMissing: " {m} no se pudieron ubicar (vea la nota en la visita).",
       mapFinding: "Buscando direcciones en el mapa…", mapOffline: "El mapa necesita internet. Sus listas funcionan sin conexión.",
@@ -311,7 +313,7 @@
   }
 
   /* ---------------- client form ---------------- */
-  var editingId = null, pickedClient = null, sheetBaseline = null;
+  var editingId = null, pickedClient = null, sheetBaseline = null, pickedGeo = null;
   function looksLikeEmail(s) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || "").trim()); }
   function looksLikeZip(s) { return /^\d{5}(-?\d{4})?$/.test(String(s || "").trim()); }
   function phoneDigits(s) { return String(s || "").replace(/\D/g, ""); }
@@ -333,7 +335,7 @@
     src = src || {};
     F.client.value = src.name || "";
     F.street.value = src.street || ""; F.city.value = src.city || "";
-    F.state.value = (src.state || "").toUpperCase(); F.zip.value = src.zip || "";
+    F.state.value = (src.state || DEFAULT_STATE).toUpperCase(); F.zip.value = src.zip || "";
     F.phone.value = src.phone || ""; F.email.value = src.email || "";
     renderContactWarn();
   }
@@ -353,6 +355,7 @@
   function resetForm() {
     editingId = null; pickedClient = null; sheetBaseline = null; closePicker();
     Object.keys(F).forEach(function (k) { F[k].value = ""; F[k].classList.remove("need"); });
+    F.state.value = DEFAULT_STATE; pickedGeo = null; hideSugg();
     renderContactWarn(); renderEditing();
   }
   function renderEditing() {
@@ -369,17 +372,20 @@
     var c = formRecord();
     if (!c.name) { toast(t("needName"), true); F.client.classList.add("need"); F.client.focus(); return; }
     var list = loadVisits(), now = new Date().toISOString(), rec;
+    var geoNow = pickedGeo && pickedGeo.addr === addrKey(c) ? pickedGeo : null; // coordinates only count while the address is unchanged
     if (editingId) {
       rec = list.filter(function (v) { return v.id === editingId; })[0];
       if (!rec) { resetForm(); return; }
       Object.keys(c).forEach(function (k) { rec[k] = c[k]; });
       if (pickedClient && pickedClient.id) rec.clientId = pickedClient.id;
       if (sheetBaseline) rec.sheetSnapshot = sheetBaseline;
+      applyGeoToVisit(rec, geoNow);
       rec.updated = now;
     } else {
       if (byStatus(list, "pending").length >= MAX_PENDING) { toast(t("pendingFull"), true); return; }
       rec = { id: newId(), clientId: (pickedClient && pickedClient.id) || "", status: "pending", created: now, updated: now, sheetSnapshot: sheetBaseline || null };
       Object.keys(c).forEach(function (k) { rec[k] = c[k]; });
+      applyGeoToVisit(rec, geoNow);
       // new visits go to the end of the pending list (right after the last pending one)
       var lastPending = -1; list.forEach(function (v, i) { if (v.status === "pending") lastPending = i; });
       list.splice(lastPending + 1, 0, rec);
@@ -391,6 +397,11 @@
     resetForm(); renderLists();
     syncVisitToSheet(rec);
   });
+
+  function applyGeoToVisit(rec, g) {
+    if (g) { rec.lat = g.lat; rec.lon = g.lon; rec.geoApprox = !!g.approx; rec.geoAddr = g.addr; }
+    else { delete rec.lat; delete rec.lon; delete rec.geoApprox; delete rec.geoAddr; }
+  }
 
   /* ---------------- visit lists ---------------- */
   var ICON = {
@@ -405,9 +416,10 @@
   };
   function geoState(v) {
     if (!clean(v.street)) return "nostreet";
-    var g = geoCache[addrKey(v)];
-    if (g && g.lat != null) return "ok";
-    if (g && g.fail) return "fail";
+    var g = coordsFor(v);
+    if (g) return g.approx ? "approx" : "ok";
+    var f = geoCache[addrKey(v)];
+    if (f && f.fail) return "fail";
     return "finding";
   }
   function rowHtml(v, active, n) {
@@ -416,19 +428,22 @@
       var parts = [], gs = geoState(v);
       if (gs === "fail") parts.push('<span class="nopin">' + escapeHtml(t("noPin")) + "</span>");
       else if (gs === "nostreet") parts.push('<span class="nopin">' + escapeHtml(t("noStreet")) + "</span>");
+      else if (gs === "approx") parts.push("<span>" + escapeHtml(t("approxPin")) + "</span>");
       else if (gs === "finding" && geoPending()) parts.push("<span>" + escapeHtml(t("findingPin")) + "</span>");
       if (v.note) parts.push('<span class="note">' + escapeHtml(v.note) + "</span>");
       if (parts.length) sub = '<div class="sub">' + parts.join(" · ") + "</div>";
     }
     return '<div class="vrow" data-id="' + escapeHtml(v.id) + '">' +
-      '<span class="handle" role="button" aria-label="' + escapeHtml(t("dragAria")) + '">' + ICON.handle + "</span>" +
       (active ? '<span class="num">' + n + "</span>" : "") +
       '<div class="txt"><div class="line"><b>' + escapeHtml(v.name || t("noName")) + "</b>" + (addr ? ' <span class="addr">· ' + escapeHtml(addr) + "</span>" : "") + "</div>" + sub + "</div>" +
       (active && phoneDigits(v.phone) ? '<button type="button" class="rbtn call" data-call="' + escapeHtml(v.id) + '" data-sound="none" aria-label="' + escapeHtml(t("callAria", { name: v.name })) + '">' + ICON.call + "</button>" : "") +
       '<button type="button" class="rbtn more" data-menu="' + escapeHtml(v.id) + '" aria-label="' + escapeHtml(t("moreAria")) + '">' + ICON.more + "</button>" +
+      '<span class="handle" role="button" aria-label="' + escapeHtml(t("dragAria")) + '">' + ICON.handle + "</span>" +
       "</div>";
   }
+  var dragging = false;
   function renderLists() {
+    if (dragging) return; // never rebuild the rows under a finger; onEnd re-renders
     var list = loadVisits(), pend = byStatus(list, "pending"), act = byStatus(list, "active");
     $("pending-list").innerHTML = pend.map(function (v) { return rowHtml(v, false); }).join("");
     $("active-list").innerHTML = act.map(function (v, i) { return rowHtml(v, true, i + 1); }).join("");
@@ -436,7 +451,8 @@
     $("active-list").setAttribute("data-empty", t("activeEmpty"));
     var pc = $("pending-count"); pc.textContent = pend.length + " / " + MAX_PENDING; pc.classList.toggle("full", pend.length >= MAX_PENDING);
     $("active-count").textContent = String(act.length);
-    act.forEach(ensureGeocode);
+    act.forEach(function (v) { ensureGeocode(v, true); });
+    pend.forEach(function (v) { ensureGeocode(v, false); }); // pending visits get located too, so their pin is ready when dragged in
     updateMap();
   }
   // Rebuild statuses + order from what's on screen after a drag.
@@ -465,8 +481,8 @@
     forceFallback: true, fallbackOnBody: true, fallbackTolerance: 2,
     scroll: true, bubbleScroll: true, scrollSensitivity: 70, scrollSpeed: 14,
     emptyInsertThreshold: 24,
-    onStart: function () { closeMenu(); cancelPress(); if (navigator.vibrate) try { navigator.vibrate(10); } catch (e) {} },
-    onEnd: function () { playSound("click"); syncFromDom(); }
+    onStart: function () { dragging = true; closeMenu(); cancelPress(); if (navigator.vibrate) try { navigator.vibrate(10); } catch (e) {} },
+    onEnd: function () { dragging = false; playSound("click"); syncFromDom(); }
   };
   if (window.Sortable) {
     window.Sortable.create($("pending-list"), sortOpts);
@@ -504,6 +520,7 @@
     resetForm();
     editingId = id;
     fillContact(v); F.note.value = v.note || "";
+    pickedGeo = v.lat != null && v.geoAddr ? { lat: v.lat, lon: v.lon, approx: !!v.geoApprox, addr: v.geoAddr } : null;
     pickedClient = v.clientId ? { id: v.clientId, name: v.name } : null;
     sheetBaseline = v.sheetSnapshot || null;
     renderEditing(); setSyncStatus("");
@@ -615,19 +632,76 @@
   backdrop.addEventListener("click", closeCall);
   ["call-phone", "call-voice"].forEach(function (id) { $(id).addEventListener("click", function () { setTimeout(closeCall, 300); }); });
 
-  /* ---------------- geocoding (free Nominatim: 1 request / second max, cached per address) ---------------- */
+  /* ---------------- geocoding ----------------
+     Pins use, in order: coordinates saved with the visit from an address suggestion, then the per-address cache.
+     Otherwise the address is looked up with free Nominatim (max 1 request / second; results cached in localStorage).
+     Nominatim is tried in several forms because OpenStreetMap's "city" often differs from the mailing city
+     (e.g. 67 West Palm Ave is "Lake Worth" by mail but "Florida Gardens" in OSM): full address, then without the
+     city, then the street without the house number (approximate pin). If Nominatim still misses, Photon is asked. */
   var geoCache = {};
   try { geoCache = JSON.parse(localStorage.getItem(GEO_KEY) || "{}") || {}; } catch (e) { geoCache = {}; }
-  Object.keys(geoCache).forEach(function (k) { var g = geoCache[k]; if (g && g.fail && Date.now() - (g.t || 0) > GEO_FAIL_RETRY_MS) delete geoCache[k]; });
+  function dropGeoFailures() { Object.keys(geoCache).forEach(function (k) { if (geoCache[k] && geoCache[k].fail) delete geoCache[k]; }); }
+  dropGeoFailures(); // misses are retried every time the app opens (and when the phone comes back online)
   function saveGeo() { try { localStorage.setItem(GEO_KEY, JSON.stringify(geoCache)); } catch (e) {} }
   function addrKey(v) { return fullAddress(v).toLowerCase(); }
+  function coordsFor(v) {
+    if (v.lat != null && v.lon != null && v.geoAddr === addrKey(v) && isFinite(v.lat) && isFinite(v.lon)) {
+      var own = { lat: Number(v.lat), lon: Number(v.lon), approx: !!v.geoApprox };
+      if (!own.approx) return own;
+      var c = geoCache[addrKey(v)];
+      return c && c.lat != null && !c.approx ? c : own; // an exact lookup beats an approximate suggestion
+    }
+    var g = geoCache[addrKey(v)];
+    return g && g.lat != null ? g : null;
+  }
   var geoQueue = [], geoBusy = false, lastGeoAt = 0, geoNet = {};
   function geoPending() { return geoBusy || geoQueue.length > 0; }
-  function ensureGeocode(v) {
+  function stripNum(street) { return clean(street).replace(/^\d+[A-Za-z]?(-\d+)?\s+/, ""); }
+  function geoSteps(v) {
+    var street = clean(v.street), city = clean(v.city), st = clean(v.state).toUpperCase() || DEFAULT_STATE, zip = clean(v.zip);
+    var stZip = [st, zip].filter(Boolean).join(" "), steps = [];
+    steps.push({ api: "nom", q: [street, city, stZip].filter(Boolean).join(", ") });
+    if (city) steps.push({ api: "nom", q: [street, stZip].join(", ") });
+    var bare = stripNum(street);
+    if (bare && bare !== street) steps.push({ api: "nom", q: [bare, city, stZip].filter(Boolean).join(", "), approx: true }, { api: "nom", q: [bare, stZip].join(", "), approx: true });
+    steps.push({ api: "photon", q: [street, city, stZip].filter(Boolean).join(", ") });
+    return steps;
+  }
+  function ensureGeocode(v, urgent) {
     if (!clean(v.street)) return;
-    var key = addrKey(v);
-    if (geoCache[key] || geoNet[key] || geoQueue.indexOf(key) >= 0) return;
-    geoQueue.push(key); pumpGeo();
+    var key = addrKey(v), g = coordsFor(v);
+    if (g && !g.approx) return;
+    if (geoCache[key] && !(g && g.approx && !geoCache[key].tried)) return;
+    if (geoNet[key] || geoQueue.some(function (x) { return x.key === key; })) return;
+    var item = { key: key, v: { street: v.street, city: v.city, state: v.state, zip: v.zip }, steps: geoSteps(v), i: 0 };
+    if (urgent) geoQueue.unshift(item); else geoQueue.push(item);
+    pumpGeo();
+  }
+  function retryGeocodes() { // app open / back online: visits without coordinates are looked up again
+    geoNet = {}; dropGeoFailures();
+    loadVisits().filter(function (v) { return v.status !== "archived"; }).forEach(function (v) { ensureGeocode(v, v.status === "active"); });
+  }
+  function nomUrl(q) { return "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us&q=" + encodeURIComponent(q); }
+  function geoRequest(step) {
+    if (step.api === "nom") {
+      return fetch(nomUrl(step.q), { headers: { "Accept": "application/json", "Accept-Language": "en" } }).then(function (r) {
+        if (!r.ok) throw new Error("http-" + r.status); return r.json();
+      }).then(function (j) {
+        if (!Array.isArray(j) || !j[0] || !isFinite(parseFloat(j[0].lat))) return null;
+        var num = /^\s*(\d+[A-Za-z]?)\b/.exec(step.q), hasNum = !!num && new RegExp("^" + num[1] + "\\b").test(String(j[0].display_name || ""));
+        return { lat: parseFloat(j[0].lat), lon: parseFloat(j[0].lon), approx: !!step.approx || !hasNum, src: "nominatim" };
+      });
+    }
+    return photonSearch(step.q, 8, true).then(function (list) {
+      var it = item0(list); return it ? { lat: it.lat, lon: it.lon, approx: !!it.approx, src: "photon" } : null;
+    });
+  }
+  var geoItem = null;
+  function item0(list) {
+    var want = geoItem && geoItem.v, zip = want ? clean(want.zip).slice(0, 5) : "", city = want ? clean(want.city).toLowerCase() : "";
+    for (var i = 0; i < list.length; i++) if (zip && list[i].zip && list[i].zip.slice(0, 5) === zip) return list[i];
+    for (var j = 0; j < list.length; j++) if (city && list[j].city && list[j].city.toLowerCase() === city) return list[j];
+    return null; // no confident match: better no pin than a wrong one
   }
   function pumpGeo() {
     if (geoBusy || !geoQueue.length) return;
@@ -635,21 +709,89 @@
     geoBusy = true;
     var wait = Math.max(0, lastGeoAt + 1100 - Date.now());
     setTimeout(function () {
-      var key = geoQueue.shift();
+      var item = geoQueue.shift(); geoItem = item;
       lastGeoAt = Date.now();
-      var u = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us&q=" + encodeURIComponent(key);
-      fetch(u, { headers: { "Accept": "application/json", "Accept-Language": "en" } }).then(function (r) {
-        if (!r.ok) throw new Error("http-" + r.status);
-        return r.json();
-      }).then(function (j) {
-        if (Array.isArray(j) && j[0] && isFinite(parseFloat(j[0].lat))) geoCache[key] = { lat: parseFloat(j[0].lat), lon: parseFloat(j[0].lon), t: Date.now() };
-        else geoCache[key] = { fail: 1, t: Date.now() };
-        saveGeo();
-      }, function () { geoNet[key] = 1; /* network trouble: don't cache, try again next app open */ })
-        .then(function () { geoBusy = false; if (currentView === "planner") renderLists(); pumpGeo(); });
+      var step = item.steps[item.i];
+      geoRequest(step).then(function (res) {
+        if (res) { geoCache[item.key] = { lat: res.lat, lon: res.lon, approx: !!res.approx, src: res.src, t: Date.now(), tried: 1 }; saveGeo(); }
+        else if (item.i + 1 < item.steps.length) { item.i++; geoQueue.unshift(item); }
+        else { geoCache[item.key] = { fail: 1, t: Date.now() }; saveGeo(); }
+      }, function () { geoNet[item.key] = 1; /* network trouble: not cached, retried on next open / when online */ })
+        .then(function () { geoBusy = false; geoItem = null; if (currentView === "planner") renderLists(); pumpGeo(); });
     }, wait);
   }
-  window.addEventListener("online", function () { geoNet = {}; if (currentView === "planner") renderLists(); });
+  window.addEventListener("online", function () { retryGeocodes(); if (currentView === "planner") renderLists(); });
+
+  /* ---------------- address suggestions (Photon: free, no key, autocomplete is allowed) ---------------- */
+  var STATES = { Alabama: "AL", Alaska: "AK", Arizona: "AZ", Arkansas: "AR", California: "CA", Colorado: "CO", Connecticut: "CT", Delaware: "DE", "District of Columbia": "DC", Florida: "FL", Georgia: "GA", Hawaii: "HI", Idaho: "ID", Illinois: "IL", Indiana: "IN", Iowa: "IA", Kansas: "KS", Kentucky: "KY", Louisiana: "LA", Maine: "ME", Maryland: "MD", Massachusetts: "MA", Michigan: "MI", Minnesota: "MN", Mississippi: "MS", Missouri: "MO", Montana: "MT", Nebraska: "NE", Nevada: "NV", "New Hampshire": "NH", "New Jersey": "NJ", "New Mexico": "NM", "New York": "NY", "North Carolina": "NC", "North Dakota": "ND", Ohio: "OH", Oklahoma: "OK", Oregon: "OR", Pennsylvania: "PA", "Rhode Island": "RI", "South Carolina": "SC", "South Dakota": "SD", Tennessee: "TN", Texas: "TX", Utah: "UT", Vermont: "VT", Virginia: "VA", Washington: "WA", "West Virginia": "WV", Wisconsin: "WI", Wyoming: "WY" };
+  var PHOTON = "https://photon.komoot.io/api/";
+  var BIAS = { lat: 26.82, lon: -80.14 };               // Palm Beach Gardens
+  var FL_BBOX = "-87.7,24.4,-79.8,31.1";                // Florida first, then anywhere in the US
+  function photonUrl(q, limit, bbox) {
+    return PHOTON + "?q=" + encodeURIComponent(q) + "&limit=" + limit + "&lang=en&lat=" + BIAS.lat + "&lon=" + BIAS.lon + "&location_bias_scale=0.6" + (bbox ? "&bbox=" + FL_BBOX : "");
+  }
+  function parsePhoton(j, typed) {
+    var out = [], seen = {}, num = /^\s*(\d+[A-Za-z]?)\b/.exec(typed || "");
+    ((j && j.features) || []).forEach(function (f) {
+      var p = f.properties || {}, c = f.geometry && f.geometry.coordinates;
+      if (p.countrycode !== "US" || !c) return;
+      var st = p.housenumber ? p.street : (p.street || (p.type === "street" ? p.name : ""));
+      if (!st) return;
+      var approx = !p.housenumber, line = p.housenumber ? p.housenumber + " " + st : (num ? num[1] + " " + st : st);
+      var it = { street: line, city: p.city || p.locality || p.district || "", state: STATES[p.state] || "", zip: p.postcode || "", lat: c[1], lon: c[0], approx: approx };
+      var k = [it.street, it.city, it.zip].join("|").toLowerCase();
+      if (!seen[k]) { seen[k] = 1; out.push(it); }
+    });
+    return out;
+  }
+  function photonSearch(q, limit, forGeocode, signal) {
+    function go(bbox) {
+      return fetch(photonUrl(q, limit, bbox), { headers: { "Accept": "application/json" }, signal: signal }).then(function (r) {
+        if (!r.ok) throw new Error("http-" + r.status); return r.json();
+      }).then(function (j) { return parsePhoton(j, q); });
+    }
+    return go(true).then(function (l) { return l.length || forGeocode ? l : go(false); });
+  }
+  var sugBox = $("sugg"), sugTimer = null, sugSeq = 0, sugAbort = null, sugCache = {}, sugItems = [];
+  function hideSugg() { sugSeq++; if (sugTimer) clearTimeout(sugTimer); if (sugAbort) try { sugAbort.abort(); } catch (e) {} sugBox.classList.add("hidden"); sugBox.innerHTML = ""; sugItems = []; }
+  function renderSugg(list) {
+    sugItems = list;
+    if (!list.length) { sugBox.classList.add("hidden"); sugBox.innerHTML = ""; return; }
+    sugBox.innerHTML = list.map(function (it, i) {
+      var l2 = [it.city, [it.state, it.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+      return '<button type="button" class="sugg-item" data-sug="' + i + '"><span class="sn">' + escapeHtml(it.street) + '</span><span class="sa">' + escapeHtml(l2) + "</span></button>";
+    }).join("") + '<p class="sugg-attr">' + escapeHtml(t("sugAttrib")) + "</p>";
+    sugBox.classList.remove("hidden");
+  }
+  function onStreetInput() {
+    var q = clean(F.street.value);
+    if (sugTimer) clearTimeout(sugTimer);
+    if (q.length < 3) { hideSugg(); return; }
+    sugTimer = setTimeout(function () {
+      if (navigator.onLine === false) { hideSugg(); return; }
+      var key = q.toLowerCase();
+      if (sugCache[key]) { renderSugg(sugCache[key]); return; }
+      var seq = ++sugSeq; if (sugAbort) try { sugAbort.abort(); } catch (e) {}
+      sugAbort = window.AbortController ? new AbortController() : null;
+      photonSearch(q, 8, false, sugAbort && sugAbort.signal).then(function (list) {
+        if (seq !== sugSeq) return;
+        list = list.slice(0, 5); sugCache[key] = list; renderSugg(list);
+      }, function () { if (seq === sugSeq) { sugBox.classList.add("hidden"); sugBox.innerHTML = ""; } }); // offline / blocked: manual typing keeps working
+    }, 300);
+  }
+  F.street.addEventListener("input", onStreetInput);
+  F.street.addEventListener("blur", function () { setTimeout(function () { if (document.activeElement !== F.street) { sugBox.classList.add("hidden"); } }, 350); });
+  F.street.addEventListener("focus", function () { if (sugItems.length && clean(F.street.value).length >= 3) sugBox.classList.remove("hidden"); });
+  sugBox.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-sug]"); if (!b) return;
+    var it = sugItems[Number(b.dataset.sug)]; if (!it) return;
+    F.street.value = it.street; F.city.value = it.city; F.zip.value = it.zip;
+    if (it.state) F.state.value = it.state;
+    var c = formRecord();
+    pickedGeo = { lat: it.lat, lon: it.lon, approx: !!it.approx, addr: addrKey(c) };
+    hideSugg(); renderContactWarn();
+    toast(it.approx ? t("approxPin") : t("picked", { name: it.street }));
+  });
 
   /* ---------------- map (Leaflet + OpenStreetMap tiles) ---------------- */
   var map = null, pinLayer = null, lastFitSig = "", tileErrors = 0;
@@ -673,8 +815,8 @@
     pinLayer.clearLayers();
     var pts = [], sig = [];
     act.forEach(function (v, i) {
-      var g = geoCache[addrKey(v)];
-      if (!clean(v.street) || !g || g.lat == null) return;
+      var g = coordsFor(v);
+      if (!clean(v.street) || !g) return;
       var icon = L.divIcon({ className: "", html: '<div class="pin"><span>' + (i + 1) + "</span></div>", iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28] });
       L.marker([g.lat, g.lon], { icon: icon, title: v.name }).bindPopup("<b>" + escapeHtml(i + 1 + ". " + v.name) + "</b><br>" + escapeHtml(fullAddress(v))).addTo(pinLayer);
       pts.push([g.lat, g.lon]); sig.push(g.lat.toFixed(5) + "," + g.lon.toFixed(5));
@@ -691,13 +833,13 @@
   function updateMapStatus(act, placed) {
     var el = $("map-status"); if (!el) return;
     act = act || byStatus(loadVisits(), "active");
-    if (placed == null) placed = act.filter(function (v) { var g = geoCache[addrKey(v)]; return clean(v.street) && g && g.lat != null; }).length;
+    if (placed == null) placed = act.filter(function (v) { return clean(v.street) && coordsFor(v); }).length;
     var msg = "", warn = false;
     if (navigator.onLine === false || tileErrors > 3) { msg = t("mapOffline"); warn = true; }
     else if (!act.length) msg = t("mapEmpty");
     else {
       msg = t("mapCount", { n: placed, total: act.length });
-      var missing = act.filter(function (v) { var gs = geoState(v); return gs === "fail" || gs === "nostreet"; }).length;
+      var missing = act.filter(function (v) { var gs = geoState(v); return gs === "fail" || gs === "nostreet" || (gs === "finding" && !geoPending()); }).length;
       if (missing) { msg += t("mapMissing", { m: missing }); warn = true; }
       if (geoPending()) msg += " " + t("mapFinding");
     }
@@ -1073,6 +1215,7 @@
   applyTheme(); resetForm(); applyLanguage(); updateMuteUi();
   window.addEventListener("online", function () { flushSheetQueue(); });
   setTimeout(flushSheetQueue, 1600);
+  setTimeout(retryGeocodes, 2200);
 
   if ("serviceWorker" in navigator && location.protocol !== "file:" && !window.__rtNoSW) {
     window.addEventListener("load", function () { navigator.serviceWorker.register("./sw.js").catch(function () {}); });
@@ -1081,6 +1224,6 @@
   window.__rt = {
     t: t, settings: settings, loadVisits: loadVisits, loadQueue: loadQueue, flushSheetQueue: flushSheetQueue, syncVisitToSheet: syncVisitToSheet,
     buildSheetClient: buildSheetClient, buildRouteLinks: buildRouteLinks, backupJson: backupJson, voiceIntentUrl: voiceIntentUrl, voiceWebUrl: voiceWebUrl,
-    telUrl: telUrl, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit
+    telUrl: telUrl, parsePhoton: parsePhoton, photonUrl: photonUrl, geoSteps: geoSteps, coordsFor: coordsFor, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit
   };
 })();

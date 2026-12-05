@@ -457,19 +457,19 @@ body.light .start-version { color: rgba(255,255,255,.75); }
 .vlist:empty { border: 1.5px dashed var(--btn-border); align-items: center; justify-content: center; }
 .vlist:empty::before { content: attr(data-empty); color: var(--muted-text); font-size: 14px; font-style: italic; padding: 0 12px; text-align: center; }
 .vrow {
-  display: flex; align-items: center; gap: 4px;
-  min-height: 56px; padding: 0 2px 0 0;
+  display: flex; align-items: center; gap: 2px;
+  min-height: 56px; padding: 0 0 0 10px;
   border: 1.5px solid var(--btn-border); border-radius: 12px;
   background: var(--btn-bg); color: var(--text);
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   touch-action: pan-y; position: relative;
 }
 .vrow .handle {
-  flex: 0 0 40px; align-self: stretch; display: flex; align-items: center; justify-content: center;
+  flex: 0 0 48px; align-self: stretch; display: flex; align-items: center; justify-content: center;
   color: var(--muted-text); cursor: grab; touch-action: none; border: 0; background: transparent; padding: 0;
 }
 .vrow .handle svg { width: 20px; height: 20px; }
-.vrow .txt { flex: 1; min-width: 0; padding: 8px 0; }
+.vrow .txt { flex: 1; min-width: 0; padding: 8px 0 8px 2px; }
 .vrow .line { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vrow .line b { font-weight: 700; }
 .vrow .line .addr { color: var(--muted-text); }
@@ -486,7 +486,7 @@ body.light .start-version { color: rgba(255,255,255,.75); }
 body.light .vrow .rbtn.call { color: var(--accent); }
 .vrow .num {
   flex: 0 0 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff;
-  font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center; margin-right: 4px;
+  font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center; margin-right: 6px;
 }
 .vlist.active .vrow { border-color: var(--accent); }
 .vrow.pressing { transform: scale(.985); transition: transform .45s ease, background .45s ease; background: var(--card-border); }
@@ -547,3 +547,11 @@ body.light .vrow .rbtn.call { color: var(--accent); }
 .arow .v { font-size: 12.5px; color: var(--label); margin-top: 4px; font-weight: 600; }
 .arow .note { font-size: 12.5px; color: var(--gold); margin-top: 2px; }
 .arow .restore { flex: 0 0 auto; width: auto; margin: 0; min-height: 42px; padding: 8px 14px; font-size: 15px; }
+
+/* address suggestions */
+.sugg { margin-top: 6px; border: 1px solid var(--accent-2); border-radius: 12px; background: var(--card); overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.sugg-item { display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: 10px 14px; min-height: 52px; border: 0; border-bottom: 1px solid var(--card-border); background: transparent; color: var(--text); text-align: left; cursor: pointer; touch-action: manipulation; }
+.sugg-item:active { background: var(--btn-bg); }
+.sugg-item .sn { font-weight: 700; font-size: 15px; }
+.sugg-item .sa { font-size: 13px; color: var(--muted-text); margin-top: 1px; }
+.sugg-attr { margin: 0; padding: 6px 14px; font-size: 11px; color: var(--muted-text); }

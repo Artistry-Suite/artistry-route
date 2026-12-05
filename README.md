@@ -7,11 +7,12 @@ Live (once published): https://artistry-suite.github.io/artistry-route/
 - **Route Planner**: client fields (Name, Street, City, State, Zip, Phone, Email) plus a short visit note.
   "Pick client from list" reads the Artistry Suite Data sheet (newest first); typing a client by hand always works.
   "Add to Pending Visits" saves on the phone first, then writes the client to the sheet (Added By / Last Updated By = `Route`).
-- **Pending Visits** (up to 15, ~10 visible, then scroll): one line per visit, ⋮ menu (Open / Edit, Move to Active, Delete), ⠿ drag handle.
+- **Address suggestions (v1.1)**: typing in Street (3+ characters, 300 ms debounce) shows up to 5 suggestions from Photon (photon.komoot.io, free, no key, autocomplete allowed; biased to Palm Beach Gardens, Florida first, US only). Tapping one fills Street, City, State, Zip and saves lat/lon with the visit, so its pin needs no separate geocode. Manual typing always works; if suggestions fail nothing breaks. State is pre-filled with FL (Victor's request; overrides the blank-state rule in CLIENT-SYNC-INSTRUCTIONS).
+- **Pending Visits** (up to 15, ~10 visible, then scroll): one line per visit, ⋮ menu (Open / Edit, Move to Active, Delete), ⠿ drag handle on the right edge (right thumb).
 - **Active Visits**: drag from Pending (and back). Row order = stop order. Tap-to-call (Phone or Google Voice). Press and hold a row to Archive
   (stamps the visited date). Dragging only starts from the ⠿ handle, so press-and-hold never fights the drag.
-- **Map**: Leaflet + OpenStreetMap tiles (free, no key), one numbered pin per Active visit. Addresses are geocoded with Nominatim
-  (max 1 request/second, cached per address in `route-geocode`).
+- **Map**: Leaflet + OpenStreetMap tiles (free, no key), one numbered pin per Active visit. Addresses without saved coordinates are geocoded with Nominatim
+  (max 1 request/second, cached per address in `route-geocode`), tried as: full address, without city (OSM's city often differs from the mailing city), street without number (approximate pin), then Photon. Misses are retried when the app opens and when the phone is back online.
 - **Create Route**: Google Maps directions link from the current location through the Active stops in order. Google allows 9 waypoints
   plus the destination per link, so longer days are split into several links.
 - **Archive**: archived visits with the visited date, newest first; Restore sends a visit back to Pending.
