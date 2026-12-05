@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="googlebot" content="noindex, nofollow">
+  <title>Artistry Route</title>
+  <meta name="description" content="Plan Artistry Pavers site visits: pending and active visits, a map, and a Google Maps route.">
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Route">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="on-start">
+  <div id="app" aria-hidden="true">
+  <header>
+    <button type="button" class="icon-btn" id="home-btn" data-i18n-aria="home" aria-label="Home">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3 2 12h3v8h6v-6h2v6h6v-8h3L12 3z"/></svg>
+    </button>
+    <img id="brand-logo" src="assets/logo.png" alt="Artistry Route for Hardscaping Experts" width="380" height="91">
+    <button type="button" class="icon-btn mute" id="mute-btn" aria-pressed="false" aria-label="Mute sounds" data-sound="none">
+      <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 10v4h4l5 5V5L7 10H3zm13.5 2c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.230v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.490 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+      <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v4h4l5 5v-6.73l4.25 4.250c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.730 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/></svg>
+    </button>
+  </header>
+
+  <!-- ===================== ROUTE PLANNER ===================== -->
+  <div id="view-planner" class="view hidden">
+    <div class="editing hidden" id="editing-banner"></div>
+
+    <section class="s" id="client-section">
+      <h2 data-i18n="client">Client</h2>
+      <button type="button" class="ghost small pick" id="pick-btn"><span data-i18n="pickClient">Pick client from list</span></button>
+      <div id="pick-panel" class="pick-panel hidden">
+        <input class="field" id="pick-search" type="search" autocomplete="off" autocapitalize="off" data-i18n-ph="pickSearchPh" placeholder="Search by name or street">
+        <p class="hint" id="pick-status"></p>
+        <div id="pick-list" class="pick-list"></div>
+        <button type="button" class="ghost small" id="pick-close" data-i18n="close">Close</button>
+      </div>
+      <label class="lbl second" for="client" data-i18n="clientName">Name</label>
+      <input class="field" id="client" type="text" autocomplete="name" autocapitalize="words" enterkeyhint="next" data-i18n-ph="clientPh" placeholder="e.g. John Smith">
+      <label class="lbl second" for="street" data-i18n="street">Street</label>
+      <input class="field" id="street" type="text" autocomplete="street-address" autocapitalize="words" enterkeyhint="next" data-i18n-ph="streetPh" placeholder="e.g. 123 Green Ave">
+      <label class="lbl second" for="city" data-i18n="city">City</label>
+      <input class="field" id="city" type="text" autocomplete="address-level2" autocapitalize="words" enterkeyhint="next" data-i18n-ph="cityPh" placeholder="e.g. Palm Beach Gardens">
+      <div class="grid2">
+        <div>
+          <label class="lbl second" for="state" data-i18n="state">State</label>
+          <input class="field" id="state" type="text" autocomplete="address-level1" autocapitalize="characters" maxlength="2" enterkeyhint="next" data-i18n-ph="statePh" placeholder="FL" spellcheck="false">
+        </div>
+        <div>
+          <label class="lbl second" for="zip" data-i18n="zip">Zip</label>
+          <input class="field" id="zip" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="10" enterkeyhint="next" data-i18n-ph="zipPh" placeholder="e.g. 33410" spellcheck="false">
+        </div>
+      </div>
+      <label class="lbl second" for="phone" data-i18n="phone">Phone</label>
+      <input class="field" id="phone" type="tel" inputmode="tel" autocomplete="tel" enterkeyhint="next" data-i18n-ph="phonePh" placeholder="e.g. (561) 555-1234">
+      <label class="lbl second" for="email" data-i18n="clientEmail">Email</label>
+      <input class="field" id="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" enterkeyhint="next" data-i18n-ph="emailPh" placeholder="e.g. jane@email.com">
+      <p class="hint warn hidden" id="contact-warn"></p>
+      <label class="lbl second" for="note" data-i18n="visitNote">Visit note</label>
+      <input class="field" id="note" type="text" maxlength="140" autocapitalize="sentences" enterkeyhint="done" data-i18n-ph="notePh" placeholder="e.g. Gate code 4412, wants a pool deck quote">
+      <p class="hint" data-i18n="noteHint">Stays on this phone with the visit. It is not written to the client list.</p>
+      <button type="button" class="primary" id="add-btn" data-sound="none"><span data-i18n="addPending">Add to Pending Visits</span></button>
+      <div class="row tight hidden" id="edit-actions">
+        <button type="button" class="ghost small" id="cancel-edit" data-i18n="cancel">Cancel</button>
+      </div>
+      <p class="hint" id="sheet-sync"></p>
+    </section>
+
+    <section class="s" id="pending-section">
+      <h2><span data-i18n="pendingTitle">Pending Visits</span> <span class="count-badge" id="pending-count">0 / 15</span></h2>
+      <div class="vlist-wrap" id="pending-wrap">
+        <div class="vlist" id="pending-list" data-list="pending"></div>
+      </div>
+      <p class="hint" id="pending-hint" data-i18n="pendingHint">Drag a visit by its handle into Active Visits.</p>
+    </section>
+
+    <section class="s" id="active-section">
+      <h2><span data-i18n="activeTitle">Active Visits</span> <span class="count-badge" id="active-count">0</span></h2>
+      <div class="vlist active" id="active-list" data-list="active"></div>
+      <p class="hint" data-i18n="activeHint">The order here is the stop order. Press and hold a visit to archive it.</p>
+    </section>
+
+    <section class="s map-section" id="map-section">
+      <h2 data-i18n="mapTitle">Map</h2>
+      <div id="map" aria-label="Map of active visits"></div>
+      <p class="hint" id="map-status"></p>
+      <button type="button" class="primary" id="route-btn"><span data-i18n="createRoute">Create Route</span></button>
+      <div id="route-links" class="route-links hidden"></div>
+    </section>
+  </div>
+
+  <!-- ===================== ARCHIVE ===================== -->
+  <div id="view-archive" class="view hidden">
+    <section class="s">
+      <h2 data-i18n="archive">Archive</h2>
+      <p class="hint" data-i18n="archiveD">Visits you archived, newest first. Restore sends a visit back to Pending Visits.</p>
+      <input class="field arch-search" id="arch-search" type="search" autocomplete="off" data-i18n-ph="archSearchPh" placeholder="Search archived visits">
+      <div id="archive-list"></div>
+    </section>
+  </div>
+
+  <!-- ===================== SETTINGS ===================== -->
+  <div id="view-settings" class="view hidden">
+    <section class="s">
+      <h2 data-i18n="settings">Settings</h2>
+      <div class="set-row">
+        <p class="t" data-i18n="language">Language</p>
+        <p class="d" data-i18n="languageD">Changes the app's buttons and menus.</p>
+        <button type="button" class="seg" data-setting="lang" data-value="en">English</button>
+        <button type="button" class="seg" data-setting="lang" data-value="es">Español</button>
+      </div>
+      <div class="set-row">
+        <p class="t" data-i18n="appearance">Appearance</p>
+        <button type="button" class="seg" data-setting="theme" data-value="dark" data-i18n="dark">Dark</button>
+        <button type="button" class="seg" data-setting="theme" data-value="light" data-i18n="light">Light</button>
+      </div>
+      <div class="set-row">
+        <p class="t" data-i18n="sound">Sound</p>
+        <button type="button" class="seg" data-setting="sound" data-value="on" data-i18n="on">On</button>
+        <button type="button" class="seg" data-setting="sound" data-value="off" data-i18n="off">Off</button>
+      </div>
+      <div class="set-row">
+        <p class="t" data-i18n="callTitle">Call button</p>
+        <p class="d" data-i18n="callD">What happens when you tap the phone button on a visit.</p>
+        <button type="button" class="seg" data-setting="callMethod" data-value="ask" data-i18n="callAsk">Ask each time</button>
+        <button type="button" class="seg" data-setting="callMethod" data-value="phone" data-i18n="callPhone">Phone</button>
+        <button type="button" class="seg" data-setting="callMethod" data-value="voice" data-i18n="callVoice">Google Voice</button>
+      </div>
+      <div class="set-row">
+        <p class="t" data-i18n="sheetTitle">Client list connection</p>
+        <p class="d" data-i18n="sheetD">Lets you pick and add clients in your Artistry Suite Data sheet.</p>
+        <p class="hint" data-i18n="sheetShared">Shared with other Artistry apps on this device</p>
+        <label class="lbl second" for="sheet-url" data-i18n="sheetUrl">Connection URL</label>
+        <input class="field" id="sheet-url" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec">
+        <label class="lbl second" for="sheet-key" data-i18n="sheetKey">Private key</label>
+        <input class="field" id="sheet-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-ph="sheetKeyPh" placeholder="Paste your key">
+        <button type="button" class="primary" id="sheet-test" data-i18n="testConn">Test connection</button>
+        <p class="hint" id="sheet-status"></p>
+      </div>
+      <div class="set-row">
+        <p class="t" data-i18n="backup">Backup &amp; Restore</p>
+        <p class="d" id="backup-count"></p>
+        <button type="button" class="primary" id="backup-btn" data-i18n="backupBtn">Back Up Visits</button>
+        <button type="button" class="ghost" id="restore-btn" data-i18n="restoreBtn">Restore From File</button>
+        <input type="file" id="restore-file" accept="application/json,.json" class="hidden">
+        <p class="hint" data-i18n="backupNote">The backup has your visits only. The connection key is never included.</p>
+      </div>
+    </section>
+    <p class="version" id="version-label">Artistry Route · v1.0</p>
+  </div>
+  </div>
+
+  <!-- ===================== START SCREEN ===================== -->
+  <div id="start">
+    <img id="start-logo" src="assets/logo.png" alt="Artistry Route for Hardscaping Experts" width="380" height="91">
+    <div class="start-btns">
+      <button type="button" class="big" id="go-planner" data-sound="none">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
+        <span data-i18n="routePlanner">Route Planner</span>
+      </button>
+      <button type="button" class="big alt" id="go-archive" data-sound="none">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.54 5.23 19.15 3.55A1.45 1.45 0 0 0 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23A1.98 1.98 0 0 0 3 6.5V19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5 6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z"/></svg>
+        <span data-i18n="archive">Archive</span>
+      </button>
+      <button type="button" class="big alt" id="go-settings" data-sound="none">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.5 7.5 0 0 0 .06-.94 7.5 7.5 0 0 0-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.5 7.5 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.130-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
+        <span data-i18n="settings">Settings</span>
+      </button>
+    </div>
+    <p class="start-version" id="start-version">v1.0</p>
+  </div>
+
+  <!-- row menu / long-press popover / call chooser -->
+  <div id="menu" class="menu hidden" role="menu"></div>
+  <div id="sheet-backdrop" class="sheet-backdrop hidden"></div>
+  <div id="call-sheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="call-title">
+    <p class="bs-title" id="call-title"></p>
+    <p class="bs-sub" id="call-number"></p>
+    <a class="bs-btn" id="call-phone" href="#" data-sound="none">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2z"/></svg>
+      <span data-i18n="callPhone">Phone</span>
+    </a>
+    <a class="bs-btn voice" id="call-voice" href="#" data-sound="none">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.6 13.7-1.3 1.3c-3.6-.3-7.9-4.6-8.3-8.3l1.3-1.3c.3-.3.8-.3 1.1 0l1.4 1.4c.3.3.3.8 0 1.1l-.6.6c.6 1.4 1.6 2.5 3.1 3.1l.6-.6c.3-.3.8-.3 1.1 0l1.4 1.4c.5.5.5.9.2 1.3z"/></svg>
+      <span data-i18n="callVoice">Google Voice</span>
+    </a>
+    <button type="button" class="ghost small" id="call-cancel" data-i18n="cancel">Cancel</button>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="vendor/Sortable.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

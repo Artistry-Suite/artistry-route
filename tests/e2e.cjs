@@ -1,0 +1,462 @@
+// Artistry Route end-to-end tests (Playwright, phone viewport) against a MOCKED Apps Script endpoint.
+// Run: NODE_PATH=<dir with playwright> node tests/e2e.cjs   (SHOTS=<dir> to save screenshots)
+// Never calls the real script: the app is pointed at https://mock-gas.invalid/... which is intercepted here,
+// and any request to script.google.com fails the run.
+const { chromium } = require('playwright');
+const { spawn } = require('child_process');
+const path = require('path'), fs = require('fs');
+const { makeEnv } = require('./gas-mock.cjs');
+
+const ROOT = path.join(__dirname, '..');
+const PORT = 8820, BASE = `http://127.0.0.1:${PORT}/`;
+const MOCK_URL = 'https://mock-gas.invalid/macros/s/MOCK-DEPLOYMENT/exec';
+const KEY = 'test-key-7f3a9c';
+const SHOTS = process.env.SHOTS || '';
+const HEADER = ['Client ID', 'Client Name', 'Street', 'City', 'State', 'Zip', 'Phone', 'Email', 'Added By', 'Date Added', 'Last Updated', 'AR Measured On', 'Estimate Date', 'Estimate Total', 'Job Type', 'Notes', 'Last Updated By'];
+const CITIES = [['Palm Beach Gardens', '33410'], ['Jupiter', '33458'], ['North Palm Beach', '33408'], ['Tequesta', '33469'], ['Juno Beach', '33408'], ['West Palm Beach', '33401'], ['Wellington', '33414'], ['Lake Worth', '33460']];
+const FIRST = ['Maria', 'James', 'Linda', 'Robert', 'Carmen', 'David', 'Susan', 'Luis', 'Karen', 'Thomas', 'Ana', 'Mark', 'Nancy', 'Jorge', 'Betty', 'Paul', 'Rosa', 'Kevin', 'Diane', 'Carlos'];
+const LAST = ['Alvarez', 'Bennett', 'Castillo', 'Dawson', 'Estrada', 'Foster', 'Garza', 'Hughes', 'Ibarra', 'Jensen', 'Keller', 'Lozano', 'Mendez', 'Nolan', 'Ortega', 'Parker', 'Quinn', 'Reyes', 'Shaw', 'Torres'];
+const STREETS = ['Oak St', 'Palm Way', 'Lighthouse Dr', 'Riverside Dr', 'Military Trl', 'Donald Ross Rd', 'Indiantown Rd', 'Prosperity Farms Rd', 'US Hwy 1', 'Seminole Blvd'];
+function seedRows(n) {
+  const rows = [HEADER];
+  for (let i = 1; i <= n; i++) {
+    const [city, zip] = CITIES[i % CITIES.length];
+    rows.push([`C-${String(i).padStart(4, '0')}`, `${FIRST[i % 20]} ${LAST[(i * 7) % 20]}`, `${100 + i * 37} ${STREETS[i % 10]}`, city, 'FL', zip,
+      i % 3 === 0 ? '' : `(561) 555-${String(1000 + i).slice(-4)}`, i % 4 === 0 ? '' : `client${i}@example.com`,
+      'Intake', '2026-11-01', '2026-11-01', '', '', '', '', '', 'Intake']);
+  }
+  return rows;
+}
+
+let pass = 0, fail = 0; const results = [];
+function check(name, ok, detail) { (ok ? pass++ : fail++); results.push({ name, ok: !!ok, detail: detail || '' }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? '  — ' + detail : '')); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function main() {
+  const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
+  await sleep(800);
+  const browser = await chromium.launch();
+  const env = makeEnv(seedRows(40), { key: KEY });
+  const sheetLog = []; let offline = false; const forbidden = [];
+  const geoTimes = []; const geoAsked = []; const tileMemo = new Map();
+
+  function geoFor(q) {
+    if (/nowhere/i.test(q)) return [];
+    const CENTRES = { 'palm beach gardens': [26.8234, -80.1387], 'jupiter inlet colony': [26.9473, -80.0756], 'jupiter': [26.9342, -80.0942], 'north palm beach': [26.8176, -80.0820],
+      'tequesta': [26.9709, -80.1281], 'juno beach': [26.8798, -80.0534], 'west palm beach': [26.7153, -80.0534], 'wellington': [26.6618, -80.2684], 'lake worth': [26.6168, -80.0684] };
+    let h = 0; for (const c of q) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    const key = Object.keys(CENTRES).find(k => q.includes(k)) || 'palm beach gardens', [la, lo] = CENTRES[key];
+    return [{ lat: String(la + ((h % 1000) - 500) / 40000), lon: String(lo + (((h >> 10) % 1000) - 500) / 40000), display_name: q }];
+  }
+  async function newPage(opts = {}) {
+    const ctx = await browser.newContext({
+      viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, acceptDownloads: true,
+      userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+      serviceWorkers: opts.sw ? 'allow' : 'block'
+    });
+    await ctx.addInitScript(() => { window.__rtNoOpen = true; });
+    if (opts.init) await ctx.addInitScript(opts.init.fn, opts.init.arg);
+    await ctx.route('https://script.google.com/**', r => { forbidden.push(r.request().url()); r.abort(); });
+    await ctx.route('https://mock-gas.invalid/**', async route => {
+      const u = new URL(route.request().url()); const p = Object.fromEntries(u.searchParams.entries());
+      if (offline) { sheetLog.push({ ...p, dropped: true }); return route.abort('internetdisconnected'); }
+      const reply = env.call(p);
+      sheetLog.push({ ...p, client: p.client ? JSON.parse(p.client) : undefined, reply });
+      route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(reply) });
+    });
+    await ctx.route('https://nominatim.openstreetmap.org/**', route => {
+      const q = new URL(route.request().url()).searchParams.get('q'); geoTimes.push(Date.now()); geoAsked.push(q);
+      route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(geoFor(q)) });
+    });
+    await ctx.route('https://tile.openstreetmap.org/**', async route => {
+      const url = route.request().url();
+      if (!tileMemo.has(url)) { try { const r = await route.fetch(); tileMemo.set(url, { body: await r.body(), status: r.status() }); } catch (e) { return route.abort(); } }
+      const m = tileMemo.get(url); route.fulfill({ status: m.status, contentType: 'image/png', body: m.body });
+    });
+    const page = await ctx.newPage();
+    page.on('pageerror', e => check('no page errors', false, e.message));
+    page.on('dialog', d => d.accept());
+    await page.goto(BASE);
+    return { ctx, page };
+  }
+  const shot = async (page, name, full) => { if (SHOTS) { await page.evaluate(() => document.getElementById('toast').classList.remove('show')); await sleep(300); await page.screenshot({ path: path.join(SHOTS, name), fullPage: !!full }); } };
+  const upserts = () => sheetLog.filter(x => x.action === 'upsert' && !x.dropped);
+  const lastUpsert = () => upserts().slice(-1)[0];
+  const rowById = id => env.grid.find(r => r[0] === id);
+  const go = async (page, btn) => { await page.click('#' + btn); await sleep(700); };
+  const home = async page => { await page.click('#home-btn'); await sleep(600); };
+  async function fill(page, c) {
+    for (const [k, sel] of [['name', '#client'], ['street', '#street'], ['city', '#city'], ['state', '#state'], ['zip', '#zip'], ['phone', '#phone'], ['email', '#email'], ['note', '#note']]) {
+      if (c[k] !== undefined) await page.fill(sel, c[k]);
+    }
+  }
+  async function pick(page, search) {
+    await page.click('#pick-btn'); await page.waitForSelector('#pick-list .pick-item'); await sleep(300);
+    if (search) { await page.fill('#pick-search', search); await sleep(150); }
+    await page.click('#pick-list .pick-item >> nth=0'); await sleep(150);
+  }
+  const syncText = page => page.textContent('#sheet-sync');
+  async function waitSync(page, re, ms = 4000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { const s = await syncText(page); if (re.test(s)) return s; await sleep(100); } return await syncText(page); }
+  const ls = (page, k) => page.evaluate(k => localStorage.getItem(k), k);
+
+  /* ===== 1. Nothing configured: the app works as before ===== */
+  {
+    const { ctx, page } = await newPage();
+    await shot(page, '01-main-screen.png');
+    const n0 = sheetLog.length;
+    await go(page, 'go-planner');
+    await page.click('#pick-btn'); await sleep(200);
+    const msg = await page.textContent('#pick-status');
+    check('not configured: picker explains setup and links to Settings', /isn't connected/.test(msg) && await page.isVisible('#pick-settings'), msg.slice(0, 60));
+    await page.click('#pick-close');
+    await fill(page, { name: 'Hand Typed', street: '12 Test Ln', city: 'Jupiter', zip: '33458' });
+    await page.click('#add-btn'); await sleep(300);
+    const visits = JSON.parse(await ls(page, 'route-visits'));
+    check('not configured: typed client is added to Pending, no sheet calls', visits.length === 1 && visits[0].status === 'pending' && sheetLog.length === n0 && (await syncText(page)) === '');
+    await ctx.close();
+  }
+
+  /* ===== 2. Migration of an older local setting + shared key read/write ===== */
+  {
+    const { ctx, page } = await newPage({ init: { fn: ([u, k]) => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('ae-settings', JSON.stringify({ lang: 'en', sheetUrl: u, sheetKey: k })); } }, arg: [MOCK_URL, KEY] } });
+    await page.reload(); await sleep(300);
+    const shared = JSON.parse(await ls(page, 'artistry-suite-connection') || 'null');
+    check('older local setting (Estimates ae-settings) is migrated into artistry-suite-connection', shared && shared.url === MOCK_URL && shared.key === KEY);
+    const rs = await ls(page, 'route-settings');
+    check('Route keeps the key only in the shared key (not in route-settings)', !rs || rs.indexOf(KEY) < 0);
+    await go(page, 'go-settings');
+    check('Settings reads the shared key (URL shown, key masked)', (await page.inputValue('#sheet-url')) === MOCK_URL && (await page.getAttribute('#sheet-key', 'type')) === 'password' && (await page.inputValue('#sheet-key')) === KEY);
+    await page.fill('#sheet-url', MOCK_URL + '?v=2'); await sleep(100);
+    const s2 = JSON.parse(await ls(page, 'artistry-suite-connection'));
+    check('editing Settings writes the shared artistry-suite-connection key', s2.url === MOCK_URL + '?v=2' && s2.key === KEY);
+    await page.fill('#sheet-url', MOCK_URL);
+    /* wrong key */
+    await page.fill('#sheet-key', 'wrong-key'); await page.click('#sheet-test'); await sleep(500);
+    const bad = await page.textContent('#sheet-status');
+    check('wrong key shows a clear message on Test connection', /rejected the key/.test(bad), bad);
+    await page.fill('#sheet-key', KEY); await page.click('#sheet-test'); await sleep(700);
+    const ok = await page.textContent('#sheet-status');
+    const pinged = sheetLog.some(x => x.action === 'ping' && x.reply && x.reply.ok);
+    check('Test connection uses action=ping and succeeds with the right key', /Connected/.test(ok) && pinged, ok);
+    await shot(page, '08-settings.png', true);
+    await ctx.close();
+  }
+
+  const connInit = { fn: ([u, k]) => { if (!localStorage.getItem('artistry-suite-connection')) localStorage.setItem('artistry-suite-connection', JSON.stringify({ url: u, key: k })); }, arg: [MOCK_URL, KEY] };
+
+  /* ===== 3. Picker, upserts, duplicate guard, offline queue ===== */
+  const { ctx, page } = await newPage({ init: connInit });
+  await go(page, 'go-planner');
+  await page.click('#pick-btn'); await page.waitForSelector('#pick-list .pick-item'); await sleep(400);
+  const names = await page.$$eval('#pick-list .pick-item .pn', els => els.map(e => e.textContent));
+  const sheetNames = env.grid.slice(1).map(r => r[1]);
+  check('picker lists newest first with many rows (40)', names.length === 40 && names[0] === sheetNames[39] && names[39] === sheetNames[0], `${names[0]} … ${names[39]}`);
+  await page.fill('#pick-search', 'oak st'); await sleep(150);
+  const oak = await page.$$eval('#pick-list .pick-item .pn', els => els.map(e => e.textContent));
+  const oakSheet = env.grid.slice(1).filter(r => /oak st/i.test(r[2])).map(r => r[1]).reverse();
+  check('search results are newest first too', JSON.stringify(oak) === JSON.stringify(oakSheet), oak.join(', '));
+  await page.fill('#pick-search', ''); await sleep(100);
+  await shot(page, '02a-pick-client-list.png');
+  await page.click('#pick-close');
+
+  // pick a client that has no phone (every 3rd row) — C-0039
+  const r39 = rowById('C-0039');
+  await pick(page, r39[1]);
+  const vals = await page.evaluate(() => ['client', 'street', 'city', 'state', 'zip', 'phone', 'email'].map(id => document.getElementById(id).value));
+  check('picking a client prefills every field', JSON.stringify(vals) === JSON.stringify([r39[1], r39[2], r39[3], r39[4], r39[5], r39[6], r39[7]]), vals.join(' | '));
+  await page.fill('#phone', '(561) 555-0139'); await page.fill('#note', 'Gate code 4412');
+  let before = upserts().length;
+  await page.click('#add-btn'); await waitSync(page, /Saved to sheet/);
+  let u = lastUpsert();
+  check('adding a missing phone sends only the phone', upserts().length === before + 1 && JSON.stringify(Object.keys(u.client).sort()) === JSON.stringify(['id', 'phone', 'updatedBy']) && u.client.id === 'C-0039' && rowById('C-0039')[6] === '(561) 555-0139', JSON.stringify(u.client));
+  check('status shows "Saved to sheet"', /Saved to sheet/.test(await syncText(page)));
+
+  // fix the city — C-0038
+  await pick(page, rowById('C-0038')[1]);
+  await page.fill('#city', 'Jupiter Inlet Colony'); await page.fill('#note', 'Wants a pool deck quote');
+  before = upserts().length;
+  await page.click('#add-btn'); await waitSync(page, /Saved to sheet/);
+  u = lastUpsert();
+  check('fixing the city sends only the city', upserts().length === before + 1 && JSON.stringify(Object.keys(u.client).sort()) === JSON.stringify(['city', 'id', 'updatedBy']) && rowById('C-0038')[3] === 'Jupiter Inlet Colony', JSON.stringify(u.client));
+
+  // clearing a field doesn't wipe the sheet value — C-0037 has an email
+  const email37 = rowById('C-0037')[7];
+  await pick(page, rowById('C-0037')[1]);
+  await page.fill('#email', ''); await page.fill('#phone', '');
+  before = upserts().length;
+  await page.click('#add-btn'); await waitSync(page, /Saved to sheet/);
+  const sent = upserts().slice(before);
+  check('clearing fields does not wipe the sheet values', rowById('C-0037')[7] === email37 && rowById('C-0037')[6] !== '' && sent.every(x => !('email' in x.client) && !('phone' in x.client)), `upserts sent: ${sent.length} (nothing changed, so no write)`);
+
+  // new client created
+  const rowsBefore = env.grid.length;
+  await fill(page, { name: 'Gloria Navarro', street: '4410 Hood Rd', city: 'Palm Beach Gardens', state: 'FL', zip: '33410', phone: '561-555-0177', email: 'gloria@example.com', note: 'Driveway repair, call first' });
+  before = upserts().length;
+  await page.click('#add-btn'); await waitSync(page, /Saved to sheet/);
+  u = lastUpsert();
+  const newRow = env.grid[env.grid.length - 1];
+  const visits3 = JSON.parse(await ls(page, 'route-visits'));
+  const gv = visits3.find(v => v.name === 'Gloria Navarro');
+  check('a new client gets created (addedBy + updatedBy = Route, all fields)', env.grid.length === rowsBefore + 1 && !u.client.id && u.client.addedBy === 'Route' && u.client.updatedBy === 'Route' && u.client.email === 'gloria@example.com' && newRow[1] === 'Gloria Navarro' && newRow[8] === 'Route' && newRow[16] === 'Route', `${newRow[0]} ${JSON.stringify(u.client)}`);
+  check('the new Client ID is stored with the visit', gv && gv.clientId === newRow[0], gv && gv.clientId);
+
+  // duplicate guard: same name + street typed by hand (different case / spaces) with a new phone
+  const r36 = rowById('C-0036');
+  const rowsBefore2 = env.grid.length;
+  await fill(page, { name: '  ' + r36[1].toUpperCase() + ' ', street: r36[2].replace(' ', '   ').toLowerCase(), city: '', state: '', zip: '', phone: '(561) 555-0136', email: '', note: '' });
+  before = upserts().length;
+  await page.click('#add-btn'); await waitSync(page, /Saved to sheet/);
+  u = lastUpsert();
+  check('duplicate guard: name + street match updates that row instead of adding one', env.grid.length === rowsBefore2 && u.client.id === 'C-0036' && !u.client.addedBy && rowById('C-0036')[6] === '(561) 555-0136', JSON.stringify(u.client));
+  check('duplicate guard: case/spacing differences are not written over the sheet (only the phone is sent)', JSON.stringify(Object.keys(u.client).sort()) === JSON.stringify(['id', 'phone', 'updatedBy']) && rowById('C-0036')[1] === r36[1] && rowById('C-0036')[2] === r36[2], `${rowById('C-0036')[1]} / ${rowById('C-0036')[2]}`);
+  const rv36 = JSON.parse(await ls(page, 'route-visits')).find(v => v.clientId === 'C-0036');
+  check('duplicate guard: the visit adopts the sheet spelling and links to the Client ID', rv36 && rv36.name === r36[1] && rv36.street === r36[2], rv36 && rv36.name);
+
+  // offline save queues, then flushes
+  offline = true;
+  await fill(page, { name: 'Offline Olivia', street: '77 Signal Ave', city: 'Tequesta', state: 'FL', zip: '33469', phone: '5615550190', email: '', note: 'No signal out here' });
+  await page.click('#add-btn'); await waitSync(page, /Will sync/);
+  const q1 = JSON.parse(await ls(page, 'route-sheet-queue'));
+  check('offline save is kept on the phone and queued ("Will sync when online")', /Will sync when online/.test(await syncText(page)) && q1.length === 1 && q1[0].client.name === 'Offline Olivia' && !env.grid.some(r => r[1] === 'Offline Olivia'));
+  offline = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await waitSync(page, /Saved to sheet/, 6000); await sleep(300);
+  const q2 = JSON.parse(await ls(page, 'route-sheet-queue'));
+  const oRow = env.grid.find(r => r[1] === 'Offline Olivia');
+  check('queue flushes when back online (row created, queue empty)', q2.length === 0 && oRow && oRow[8] === 'Route' && oRow[16] === 'Route', oRow && oRow[0]);
+  // queued write also flushes on next app open
+  offline = true;
+  await fill(page, { name: 'Reopen Ramon', street: '9 Harbor Pt', city: 'Jupiter', state: 'FL', zip: '33477', note: '' });
+  await page.click('#add-btn'); await waitSync(page, /Will sync/);
+  offline = false;
+  await page.reload(); await sleep(2600);
+  check('queued write flushes when the app is opened again', JSON.parse(await ls(page, 'route-sheet-queue')).length === 0 && env.grid.some(r => r[1] === 'Reopen Ramon'));
+  // and after a successful Test connection
+  offline = true;
+  await go(page, 'go-planner');
+  await fill(page, { name: 'Test Conn Tina', street: '31 Ocean Dr', city: 'Juno Beach', state: 'FL', zip: '33408' });
+  await page.click('#add-btn'); await waitSync(page, /Will sync/);
+  offline = false;
+  await home(page); await go(page, 'go-settings'); await page.click('#sheet-test'); await sleep(1200);
+  check('queued write flushes after a successful Test connection', JSON.parse(await ls(page, 'route-sheet-queue')).length === 0 && env.grid.some(r => r[1] === 'Test Conn Tina'));
+
+  check('every upsert includes updatedBy = "Route"', upserts().length >= 6 && upserts().every(x => x.client.updatedBy === 'Route'), `${upserts().length} upserts`);
+  check('no request ever went to script.google.com', forbidden.length === 0);
+
+  // cached list works offline + note shown
+  offline = true;
+  await home(page); await go(page, 'go-planner');
+  await page.click('#pick-btn'); await sleep(600);
+  const cachedMsg = await page.textContent('#pick-status'); const cachedN = await page.$$eval('#pick-list .pick-item', e => e.length);
+  check('offline: picker uses the saved client list and says so', /saved list/.test(cachedMsg) && cachedN >= 40, cachedMsg);
+  await page.click('#pick-close'); offline = false;
+
+  /* ===== 4. Visit lists, drag, menus, map, route, call, archive ===== */
+  // fill Pending up to 6 total visits from the client list with notes + one bad address
+  await fill(page, { name: 'Nowhere Ned', street: '1 Nowhere Rd', city: 'Atlantis', state: 'FL', zip: '33462', phone: '561-555-0101', note: 'Address may be wrong' });
+  await page.click('#add-btn'); await sleep(600);
+  let pend = await page.$$eval('#pending-list .vrow', e => e.length);
+  check('Pending Visits shows one row per visit (name · address)', pend >= 8, `${pend} rows`);
+  const line0 = await page.textContent('#pending-list .vrow >> nth=1');
+  check('row shows client name and full address on one line', /·/.test(line0) && /FL \d{5}/.test(line0), line0.trim());
+  // screenshot: route planner with client fields (picked client)
+  await pick(page, rowById('C-0035')[1]); await page.fill('#note', 'Back patio, bring samples');
+  await page.evaluate(() => window.scrollTo(0, 0)); await sleep(200);
+  await shot(page, '02-route-planner-client-fields.png');
+  await page.click('#add-btn'); await sleep(500);
+  // three-dot menu
+  await page.locator('#pending-section').scrollIntoViewIfNeeded();
+  await page.click('#pending-list .vrow >> nth=2 >> [data-menu]'); await sleep(200);
+  const menuItems = await page.$$eval('#menu button', e => e.map(x => x.textContent));
+  check('three-dot menu has Open / Edit and Delete', menuItems.includes('Open / Edit') && menuItems.includes('Delete'), menuItems.join(', '));
+  await page.evaluate(() => document.getElementById('pending-section').scrollIntoView({ block: 'start' })); await sleep(100);
+  await page.click('#pending-list .vrow >> nth=2 >> [data-menu]'); await sleep(100);
+  if (!(await page.isVisible('#menu'))) { await page.click('#pending-list .vrow >> nth=2 >> [data-menu]'); await sleep(150); }
+  await shot(page, '03-pending-visits-menu.png');
+  // Open/Edit
+  await page.click('#menu button:has-text("Open / Edit")'); await sleep(500);
+  check('Open / Edit loads the visit into the form', (await page.inputValue('#client')).length > 0 && (await page.textContent('#add-btn')).includes('Save Changes'));
+  await page.click('#cancel-edit');
+
+  // Touch drag (CDP touch events, like a finger on Android Chrome) from the handle into Active
+  const cdp = await ctx.newCDPSession(page);
+  async function touchDrag(fromSel, toSel, toOffsetY = 0) {
+    const a = await page.locator(fromSel).boundingBox(); const b = await page.locator(toSel).boundingBox();
+    const x0 = a.x + a.width / 2, y0 = a.y + a.height / 2, x1 = b.x + 60, y1 = b.y + b.height / 2 + toOffsetY;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0 }] });
+    for (let i = 1; i <= 16; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + (x1 - x0) * i / 16, y: y0 + (y1 - y0) * i / 16 }] }); await sleep(30); }
+    await sleep(120);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(500);
+  }
+  await page.evaluate(() => document.getElementById('pending-section').scrollIntoView({ block: 'start' })); await sleep(200);
+  const firstName = (await page.textContent('#pending-list .vrow >> nth=0 >> b')).trim();
+  await touchDrag('#pending-list .vrow >> nth=0 >> .handle', '#active-list');
+  let act = await page.$$eval('#active-list .vrow b', e => e.map(x => x.textContent));
+  check('touch drag by the ⠿ handle moves a visit from Pending to Active', act.length === 1 && act[0] === firstName, act.join(', '));
+  // a few more via touch
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => document.getElementById('pending-section').scrollIntoView({ block: 'start' })); await sleep(150);
+    await touchDrag('#pending-list .vrow >> nth=0 >> .handle', '#active-list .vrow >> nth=-1', 20);
+  }
+  act = await page.$$eval('#active-list .vrow', e => e.length);
+  check('several visits dragged into Active', act === 4, `${act} active`);
+  // touch on the row body (not the handle) must not drag
+  const pBefore = await page.$$eval('#pending-list .vrow', e => e.length);
+  await touchDrag('#pending-list .vrow >> nth=0 >> .txt', '#active-list');
+  check('dragging the row body (not the handle) does not move it', (await page.$$eval('#pending-list .vrow', e => e.length)) === pBefore);
+  // move Nowhere Ned into Active via the menu (bad address -> no pin + note)
+  const nedIdx = await page.$$eval('#pending-list .vrow b', e => e.findIndex(x => x.textContent === 'Nowhere Ned'));
+  if (nedIdx >= 0) { await page.click(`#pending-list .vrow >> nth=${nedIdx} >> [data-menu]`); await page.click('#menu button:has-text("Move to Active")'); await sleep(300); }
+  // wait for geocoding (1 req/sec) and tiles
+  await page.locator('#map-section').scrollIntoViewIfNeeded();
+  for (let i = 0; i < 40; i++) { const s = await page.textContent('#map-status'); if (!/Finding/.test(s)) break; await sleep(500); }
+  await sleep(2500);
+  const pins = await page.$$eval('#map .pin', e => e.length);
+  act = await page.$$eval('#active-list .vrow', e => e.length);
+  const mapStatus = await page.textContent('#map-status');
+  check('map shows one pin per Active address', pins === act - 1, `${pins} pins for ${act} active (1 address not found) — "${mapStatus}"`);
+  const nopin = await page.textContent('#active-list');
+  check('an address that cannot be geocoded shows the row without a pin and a small note', /Not found on the map/.test(nopin));
+  const gaps = geoTimes.slice(1).map((t, i) => t - geoTimes[i]);
+  check('Nominatim requests are spaced at least 1 second apart', gaps.every(g => g >= 1000), `gaps ms: ${gaps.join(', ')}`);
+  await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(400);
+  await shot(page, '04-active-visits-map.png');
+  await page.evaluate(() => document.getElementById('map').scrollIntoView({ block: 'center' })); await sleep(300);
+  await shot(page, '04b-map-pins.png');
+  await home(page); await go(page, 'go-settings'); await page.click('[data-setting="theme"][data-value="light"]'); await sleep(200);
+  await home(page); await go(page, 'go-planner'); await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(1800);
+  await shot(page, '09d-planner-light.png');
+  await home(page); await go(page, 'go-settings'); await page.click('[data-setting="theme"][data-value="dark"]'); await sleep(200);
+  await home(page); await go(page, 'go-planner'); await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(1800);
+  await shot(page, '09-dark-mode-planner.png');
+  // drag one out of Active -> map updates
+  await page.evaluate(() => document.getElementById('pending-section').scrollIntoView({ block: 'start' })); await sleep(200);
+  await touchDrag('#active-list .vrow >> nth=0 >> .handle', '#pending-list .vrow >> nth=0', -10);
+  await sleep(400);
+  const pins2 = await page.$$eval('#map .pin', e => e.length);
+  check('dragging a visit out of Active removes its pin', pins2 === pins - 1, `${pins} -> ${pins2}`);
+  // geocode cache: reload, no new lookups for known addresses
+  const askedBefore = geoAsked.length;
+  await page.reload(); await sleep(300); await go(page, 'go-planner'); await sleep(1500);
+  check('geocoded addresses are cached (no repeat lookups after reload)', geoAsked.length === askedBefore, `${geoAsked.length - askedBefore} new lookups`);
+
+  // call chooser
+  const callBtn = page.locator('#active-list [data-call]').first();
+  await callBtn.scrollIntoViewIfNeeded(); await callBtn.click(); await sleep(300);
+  const telHref = await page.getAttribute('#call-phone', 'href'), voiceHref = await page.getAttribute('#call-voice', 'href');
+  check('call button shows a chooser with Phone and Google Voice', await page.isVisible('#call-sheet'), `${telHref} | ${voiceHref}`);
+  check('Phone uses tel:+1… and Google Voice uses an Android intent with web fallback',
+    /^tel:\+1\d{10}$/.test(telHref) && /^intent:\+1\d{10}#Intent;scheme=tel;package=com\.google\.android\.apps\.googlevoice;S\.browser_fallback_url=https%3A%2F%2Fvoice\.google\.com%2Fcalls%3Fa%3Dnc%2C%252B1\d{10};end$/.test(voiceHref));
+  await shot(page, '05-call-chooser.png');
+  await page.click('#call-cancel'); await sleep(200);
+
+  // long-press on an Active row -> Archive (touch, no drag)
+  await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(200);
+  const archName = (await page.textContent('#active-list .vrow >> nth=0 >> b')).trim();
+  const bb = await page.locator('#active-list .vrow >> nth=0 >> .txt').boundingBox();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bb.x + 40, y: bb.y + bb.height / 2 }] });
+  await sleep(800);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(250);
+  const lpItems = await page.$$eval('#menu:not(.hidden) button', e => e.map(x => x.textContent));
+  check('press and hold on an Active visit shows "Archive"', lpItems.length === 1 && lpItems[0] === 'Archive', lpItems.join(','));
+  await shot(page, '06a-long-press-archive.png');
+  await page.click('#menu button:has-text("Archive")'); await sleep(400);
+  const actNames = await page.$$eval('#active-list .vrow b', e => e.map(x => x.textContent));
+  const arch = JSON.parse(await ls(page, 'route-visits')).find(v => v.name === archName && v.status === 'archived');
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  check('Archive removes the row and stamps the visited date', !actNames.includes(archName) && arch && arch.visited === today, arch && arch.visited);
+
+  // Create Route: single link
+  await page.locator('#route-btn').scrollIntoViewIfNeeded(); await page.click('#route-btn'); await sleep(300);
+  const links1 = await page.$$eval('#route-links a.rl', e => e.map(a => a.href));
+  const stops = await page.$$eval('#active-list .vrow', e => e.length);
+  const L1 = new URL(links1[0]);
+  check('Create Route builds one Google Maps link from the current location (no origin)', links1.length === 1 && L1.origin + L1.pathname === 'https://www.google.com/maps/dir/' && L1.searchParams.get('api') === '1' && !L1.searchParams.has('origin') && L1.searchParams.get('travelmode') === 'driving', links1[0]);
+  const wp = (L1.searchParams.get('waypoints') || '').split('|').filter(Boolean);
+  const activeAddrs = await page.$$eval('#active-list .vrow .addr', e => e.map(x => x.textContent.replace(/^·\s*/, '')));
+  const withStreet = activeAddrs.filter(a => !/Nowhere/.test(a) || true);
+  check('stops are in Active order, last one is the destination', JSON.stringify([...wp, L1.searchParams.get('destination')]) === JSON.stringify(withStreet), `${wp.length} waypoints + destination`);
+  await page.evaluate(() => document.getElementById('route-links').scrollIntoView({ block: 'end' })); await sleep(300);
+  await shot(page, '07-create-route.png');
+  // split routes (logic) for 14 and 21 stops
+  const split = await page.evaluate(() => { const s = Array.from({ length: 21 }, (_, i) => 'Stop ' + (i + 1)); return window.__rt.buildRouteLinks(s).map(l => { const u = new URL(l.url); return { origin: u.searchParams.get('origin'), dest: u.searchParams.get('destination'), wps: (u.searchParams.get('waypoints') || '').split('|').filter(Boolean).length }; }); });
+  check('more than 10 stops are split into several links (≤9 waypoints each, next link starts at the previous last stop)',
+    split.length === 3 && split[0].origin === null && split[0].wps === 9 && split[0].dest === 'Stop 10' && split[1].origin === 'Stop 10' && split[1].dest === 'Stop 20' && split[2].origin === 'Stop 20' && split[2].dest === 'Stop 21' && split[2].wps === 0, JSON.stringify(split));
+
+  // Pending capacity: fill to 15 and check the block + scroll area
+  let p = await page.$$eval('#pending-list .vrow', e => e.length);
+  for (let i = p; i < 15; i++) { await fill(page, { name: `Filler ${i + 1}`, street: `${i + 10} Filler Ct`, city: 'Jupiter', state: 'FL', zip: '33458', note: '' }); await page.click('#add-btn'); await sleep(150); }
+  await fill(page, { name: 'One Too Many', street: '16 Over Ln', city: 'Jupiter' }); await page.click('#add-btn'); await sleep(200);
+  const pCount = await page.$$eval('#pending-list .vrow', e => e.length);
+  const wrap = await page.evaluate(() => { const w = document.getElementById('pending-wrap'); return { client: w.clientHeight, scroll: w.scrollHeight }; });
+  check('Pending holds at most 15 visits', pCount === 15 && /15 \/ 15/.test(await page.textContent('#pending-count')), `${pCount}`);
+  check('about 10 rows visible, the rest scroll', wrap.scroll > wrap.client && Math.round(wrap.client / 62) === 10, JSON.stringify(wrap));
+  await page.fill('#client', ''); await page.fill('#street', ''); await page.fill('#city', '');
+  await page.evaluate(() => document.getElementById('pending-section').scrollIntoView({ block: 'start' })); await sleep(200);
+  await shot(page, '03b-pending-full-15.png');
+  // split-route UI with 12 active stops (use the menu to move pending visits into Active)
+  for (let i = 0; i < 9; i++) { await page.click('#pending-list .vrow >> nth=0 >> [data-menu]'); await page.click('#menu button:has-text("Move to Active")'); await sleep(120); }
+  await page.click('#route-btn'); await sleep(300);
+  const nLinks = await page.$$eval('#route-links a.rl', e => e.length);
+  const splitMsg = await page.textContent('#route-links');
+  check('with 12 Active stops the UI shows 2 route links and explains the split', nLinks === 2 && /split into 2 routes/.test(splitMsg), splitMsg.slice(0, 90));
+  await page.evaluate(() => document.getElementById('route-links').scrollIntoView({ block: 'end' })); await sleep(300);
+  await shot(page, '07b-route-split.png');
+  for (let i = 0; i < 9; i++) { await page.click('#active-list .vrow >> nth=-1 >> [data-menu]'); await page.click('#menu button:has-text("Move to Pending")'); await sleep(120); }
+
+  // Archive screen + restore
+  // archive two more via menu so the list has history
+  for (let i = 0; i < 2; i++) { await page.click('#active-list .vrow >> nth=0 >> [data-menu]'); await page.click('#menu button:has-text("Archive")'); await sleep(1100); }
+  // make room in Pending for the restore
+  await page.click('#pending-list .vrow >> nth=-1 >> [data-menu]'); await page.click('#menu button:has-text("Delete")'); await sleep(300);
+  await home(page); await go(page, 'go-archive');
+  const archRows = await page.$$eval('#archive-list .arow .n', e => e.map(x => x.textContent));
+  const archVisited = await page.$$eval('#archive-list .arow .v', e => e.map(x => x.textContent));
+  check('Archive lists archived visits newest first with the visited date', archRows.length === 3 && archRows[2] === archName && archVisited.every(v => /Visited/.test(v)), archRows.join(', '));
+  await shot(page, '06-archive.png');
+  await page.click('#archive-list [data-restore] >> nth=0'); await sleep(300);
+  const restoredName = archRows[0];
+  const rv = JSON.parse(await ls(page, 'route-visits')).find(v => v.name === restoredName);
+  check('Restore sends the visit back to Pending', rv && rv.status === 'pending');
+
+  // Backup excludes the key
+  await home(page); await go(page, 'go-settings');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#backup-btn')]);
+  const bpath = await dl.path(); const btxt = fs.readFileSync(bpath, 'utf8');
+  const bjson = JSON.parse(btxt);
+  check('backup has the visits and does NOT contain the connection key', bjson.app === 'artistry-route' && bjson.visits.length > 5 && btxt.indexOf(KEY) < 0 && btxt.indexOf('mock-gas') < 0, `${bjson.visits.length} visits, ${btxt.length} bytes`);
+  const srcHasKey = ['app.js', 'index.html', 'sw.js', 'README.md'].some(f => fs.readFileSync(path.join(ROOT, f), 'utf8').includes('AKfycb'));
+  check('no script URL or key in the app source', !srcHasKey);
+
+  // Spanish + light mode screenshots
+  await page.click('[data-setting="lang"][data-value="es"]'); await sleep(200);
+  check('language toggle switches to Spanish', /Ajustes/.test(await page.textContent('#view-settings h2')));
+  await page.click('[data-setting="lang"][data-value="en"]');
+  await page.click('[data-setting="theme"][data-value="light"]'); await sleep(200);
+  await shot(page, '09b-settings-light.png');
+  await home(page);
+  await shot(page, '09c-main-screen-light.png');
+  await go(page, 'go-settings'); await page.click('[data-setting="theme"][data-value="dark"]'); await sleep(200);
+  await ctx.close();
+
+  /* ===== 5. PWA: service worker + offline app shell ===== */
+  {
+    const { ctx: c2, page: p2 } = await newPage({ sw: true, init: connInit });
+    await p2.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 8000 }).catch(() => {});
+    await p2.reload(); await sleep(800);
+    await c2.setOffline(true);
+    await p2.reload(); await sleep(800);
+    const okOffline = await p2.isVisible('#go-planner');
+    check('installed app shell loads offline (service worker)', okOffline);
+    await c2.setOffline(false);
+    const man = await (await fetch(BASE + 'manifest.webmanifest')).json();
+    check('manifest is installable (name, icons 192/512, standalone)', man.name === 'Artistry Route' && man.display === 'standalone' && man.icons.length === 2);
+    await c2.close();
+  }
+
+  await browser.close(); server.kill();
+  console.log(`\n${pass} passed, ${fail} failed`);
+  if (SHOTS) fs.writeFileSync(path.join(SHOTS, 'test-results.json'), JSON.stringify({ pass, fail, results }, null, 2));
+  process.exit(fail ? 1 : 0);
+}
+main().catch(e => { console.error(e); process.exit(2); });

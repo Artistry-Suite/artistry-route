@@ -1,0 +1,1086 @@
+/* Artistry Route — plan site visits: client list, Pending / Active visits, map, Google Maps route */
+(function () {
+  "use strict";
+  var APP_VERSION = "v1.0";
+  var APP_NAME = "Route";                       // addedBy / updatedBy on every sheet write
+  var SETTINGS_KEY = "route-settings";
+  var SUITE_CONN_KEY = "artistry-suite-connection"; // shared with the other Artistry apps on this origin
+  var VISITS_KEY = "route-visits";
+  var CLIENTS_KEY = "route-clients";
+  var QUEUE_KEY = "route-sheet-queue";
+  var GEO_KEY = "route-geocode";
+  var MAX_PENDING = 15;
+  var MAX_WAYPOINTS = 9;                        // Google Maps URL limit: 9 waypoints + 1 destination per link
+  var GEO_FAIL_RETRY_MS = 3 * 24 * 3600 * 1000; // retry an address Nominatim couldn't find after 3 days
+  var VOICE_PKG = "com.google.android.apps.googlevoice";
+  var HOME_VIEW = [26.8234, -80.1387];          // Palm Beach Gardens
+
+  /* ---------------- UI text ---------------- */
+  var UI = {
+    en: {
+      home: "Home", muteAria: "Mute sounds", unmuteAria: "Turn sounds on",
+      routePlanner: "Route Planner", archive: "Archive", settings: "Settings",
+      client: "Client", clientName: "Name", clientPh: "e.g. John Smith",
+      street: "Street", streetPh: "e.g. 123 Green Ave",
+      city: "City", cityPh: "e.g. Palm Beach Gardens",
+      state: "State", statePh: "FL",
+      zip: "Zip", zipPh: "e.g. 33410",
+      phone: "Phone", phonePh: "e.g. (561) 555-1234",
+      clientEmail: "Email", emailPh: "e.g. jane@email.com",
+      emailWarn: "That email doesn't look quite right. You can still save.",
+      zipWarn: "Zip should be 5 digits (or 9 with a dash).",
+      phoneWarn: "That phone number looks short. You can still save.",
+      visitNote: "Visit note", notePh: "e.g. Gate code 4412, wants a pool deck quote",
+      noteHint: "Stays on this phone with the visit. It is not written to the client list.",
+      addPending: "Add to Pending Visits", saveChanges: "Save Changes", cancel: "Cancel",
+      added: "Added to Pending Visits", updated: "Visit updated", needName: "Add the client's name first.",
+      noAddress: "Added without a street, so it won't get a map pin or route stop.",
+      pendingFull: "Pending Visits is full (15). Move or delete one first.",
+      editing: "Editing visit: {name}", noName: "(no name)",
+      pendingTitle: "Pending Visits", activeTitle: "Active Visits",
+      pendingEmpty: "No pending visits. Add one above.", activeEmpty: "Drag visits here by the ⠿ handle",
+      pendingHint: "Drag a visit by its ⠿ handle into Active Visits.",
+      activeHint: "The order here is the stop order. Press and hold a visit to archive it.",
+      dragAria: "Drag to move", moreAria: "More options", callAria: "Call {name}",
+      openEdit: "Open / Edit", del: "Delete", toActive: "Move to Active", toPending: "Move to Pending", archiveIt: "Archive",
+      confirmDelete: "Delete the visit for {name}? The client stays in the client list.", deleted: "Visit deleted",
+      archived: "Archived · visited {date}", restored: "Back in Pending Visits: {name}",
+      noPin: "Not found on the map", findingPin: "Finding on map…", noStreet: "No street, so no pin",
+      mapTitle: "Map", mapEmpty: "Drag visits into Active Visits to see them on the map.",
+      mapCount: "{n} of {total} active visits on the map.", mapMissing: " {m} couldn't be placed (see the note on the visit).",
+      mapFinding: "Finding addresses on the map…", mapOffline: "The map needs an internet connection. Your lists still work offline.",
+      createRoute: "Create Route", routeNone: "Add visits with an address to Active Visits first.",
+      routeOne: "Open route in Google Maps", routeOneD: "From your current location · {n} stops",
+      routeN: "Route {i} of {total}", routeFirstD: "From your current location · stops {a}–{b}", routeNextD: "From stop {from} · stops {a}–{b}",
+      routeSplit: "Google Maps allows up to 10 stops per route link, so your {n} stops are split into {k} routes. Open Route 1 now, then open the next one when you reach its first stop.",
+      routeSkipped: "{n} active visit(s) without an address were left out.",
+      callTitle: "Call button", callD: "What happens when you tap the phone button on a visit.",
+      callAsk: "Ask each time", callPhone: "Phone", callVoice: "Google Voice", callWho: "Call {name}", noPhone: "No phone number for this client.",
+      archiveD: "Visits you archived, newest first. Restore sends a visit back to Pending Visits.",
+      archSearchPh: "Search archived visits", archEmpty: "Nothing archived yet. Press and hold an Active visit to archive it.",
+      archNone: "No archived visits match.", visitedOn: "Visited {date}", restore: "Restore",
+      language: "Language", languageD: "Changes the app's buttons and menus.",
+      appearance: "Appearance", dark: "Dark", light: "Light", sound: "Sound", on: "On", off: "Off",
+      backup: "Backup & Restore", backupBtn: "Back Up Visits", restoreBtn: "Restore From File",
+      backupNote: "The backup has your visits only. The connection key is never included.",
+      backupCount: "Saved on this phone: {p} pending, {a} active, {r} archived.", backupNone: "There are no visits to back up yet.",
+      backupDone: "Backup file created", restoreDone: "Restored {n} visits", restoreBad: "That file isn't an Artistry Route backup.",
+      pickClient: "Pick client from list", pickSearchPh: "Search by name or street", close: "Close",
+      pickNeedSetup: "The client list isn't connected yet. Go to Settings > Client list connection and enter the URL and key. You can keep typing the client by hand until then.",
+      goSettings: "Open Settings", pickLoading: "Loading clients…", pickNone: "No clients match.", pickEmpty: "The list is empty.",
+      pickFresh: "{n} clients · updated just now", pickCached: "Offline or unreachable. Showing the saved list ({n} clients, saved {when}).",
+      pickFailNoCache: "Couldn't reach the client list and nothing is saved on this phone yet.",
+      picked: "Filled in {name}",
+      savedSheet: "Saved to sheet", willSync: "Will sync when online", syncPending: "Saving to the sheet…",
+      syncBadKey: "The sheet rejected the key. Check Settings > Client list connection. Will sync once it's fixed.",
+      sheetTitle: "Client list connection", sheetD: "Lets you pick and add clients in your Artistry Suite Data sheet.",
+      sheetShared: "Shared with other Artistry apps on this device",
+      sheetUrl: "Connection URL", sheetKey: "Private key", sheetKeyPh: "Paste your key", testConn: "Test connection",
+      testing: "Testing…", testNeed: "Enter the URL and the key first.", testOk: "Connected. Found {n} clients.", testOkNoList: "Connected.",
+      testBadKey: "The URL answered but rejected the key. Check the key.", testFail: "Couldn't connect. Check the URL, your internet, and that the script is deployed for Anyone."
+    },
+    es: {
+      home: "Inicio", muteAria: "Silenciar sonidos", unmuteAria: "Activar sonidos",
+      routePlanner: "Planificar Ruta", archive: "Archivo", settings: "Ajustes",
+      client: "Cliente", clientName: "Nombre", clientPh: "ej. John Smith",
+      street: "Calle", streetPh: "ej. 123 Green Ave",
+      city: "Ciudad", cityPh: "ej. Palm Beach Gardens",
+      state: "Estado", statePh: "FL",
+      zip: "Código postal", zipPh: "ej. 33410",
+      phone: "Teléfono", phonePh: "ej. (561) 555-1234",
+      clientEmail: "Correo", emailPh: "ej. jane@email.com",
+      emailWarn: "Ese correo no se ve bien. Aun así puede guardar.",
+      zipWarn: "El código postal debe tener 5 dígitos (o 9 con un guion).",
+      phoneWarn: "Ese teléfono se ve corto. Aun así puede guardar.",
+      visitNote: "Nota de la visita", notePh: "ej. Código del portón 4412, quiere cotización de piscina",
+      noteHint: "Se queda en este teléfono con la visita. No se escribe en la lista de clientes.",
+      addPending: "Agregar a Visitas Pendientes", saveChanges: "Guardar Cambios", cancel: "Cancelar",
+      added: "Agregado a Visitas Pendientes", updated: "Visita actualizada", needName: "Primero escriba el nombre del cliente.",
+      noAddress: "Agregado sin calle, así que no tendrá marcador ni parada en la ruta.",
+      pendingFull: "Visitas Pendientes está llena (15). Mueva o borre una primero.",
+      editing: "Editando visita: {name}", noName: "(sin nombre)",
+      pendingTitle: "Visitas Pendientes", activeTitle: "Visitas Activas",
+      pendingEmpty: "No hay visitas pendientes. Agregue una arriba.", activeEmpty: "Arrastre visitas aquí con el asa ⠿",
+      pendingHint: "Arrastre una visita con el asa ⠿ a Visitas Activas.",
+      activeHint: "El orden aquí es el orden de las paradas. Mantenga presionada una visita para archivarla.",
+      dragAria: "Arrastrar para mover", moreAria: "Más opciones", callAria: "Llamar a {name}",
+      openEdit: "Abrir / Editar", del: "Borrar", toActive: "Mover a Activas", toPending: "Mover a Pendientes", archiveIt: "Archivar",
+      confirmDelete: "¿Borrar la visita de {name}? El cliente sigue en la lista de clientes.", deleted: "Visita borrada",
+      archived: "Archivada · visitada {date}", restored: "De vuelta en Pendientes: {name}",
+      noPin: "No se encontró en el mapa", findingPin: "Buscando en el mapa…", noStreet: "Sin calle, sin marcador",
+      mapTitle: "Mapa", mapEmpty: "Arrastre visitas a Visitas Activas para verlas en el mapa.",
+      mapCount: "{n} de {total} visitas activas en el mapa.", mapMissing: " {m} no se pudieron ubicar (vea la nota en la visita).",
+      mapFinding: "Buscando direcciones en el mapa…", mapOffline: "El mapa necesita internet. Sus listas funcionan sin conexión.",
+      createRoute: "Crear Ruta", routeNone: "Primero agregue visitas con dirección a Visitas Activas.",
+      routeOne: "Abrir ruta en Google Maps", routeOneD: "Desde su ubicación actual · {n} paradas",
+      routeN: "Ruta {i} de {total}", routeFirstD: "Desde su ubicación actual · paradas {a}–{b}", routeNextD: "Desde la parada {from} · paradas {a}–{b}",
+      routeSplit: "Google Maps permite hasta 10 paradas por enlace, así que sus {n} paradas se dividen en {k} rutas. Abra la Ruta 1 ahora y la siguiente al llegar a su primera parada.",
+      routeSkipped: "Se omitieron {n} visita(s) activa(s) sin dirección.",
+      callTitle: "Botón de llamada", callD: "Qué pasa al tocar el botón de teléfono en una visita.",
+      callAsk: "Preguntar cada vez", callPhone: "Teléfono", callVoice: "Google Voice", callWho: "Llamar a {name}", noPhone: "Este cliente no tiene teléfono.",
+      archiveD: "Visitas archivadas, las más recientes primero. Restaurar devuelve la visita a Pendientes.",
+      archSearchPh: "Buscar visitas archivadas", archEmpty: "Nada archivado todavía. Mantenga presionada una visita activa para archivarla.",
+      archNone: "Ninguna visita archivada coincide.", visitedOn: "Visitada {date}", restore: "Restaurar",
+      language: "Idioma", languageD: "Cambia los botones y menús de la aplicación.",
+      appearance: "Apariencia", dark: "Oscuro", light: "Claro", sound: "Sonido", on: "Sí", off: "No",
+      backup: "Respaldo y Restauración", backupBtn: "Respaldar Visitas", restoreBtn: "Restaurar Desde Archivo",
+      backupNote: "El respaldo solo tiene sus visitas. La clave de conexión nunca se incluye.",
+      backupCount: "Guardadas en este teléfono: {p} pendientes, {a} activas, {r} archivadas.", backupNone: "Todavía no hay visitas para respaldar.",
+      backupDone: "Archivo de respaldo creado", restoreDone: "Se restauraron {n} visitas", restoreBad: "Ese archivo no es un respaldo de Artistry Route.",
+      pickClient: "Elegir cliente de la lista", pickSearchPh: "Buscar por nombre o calle", close: "Cerrar",
+      pickNeedSetup: "La lista de clientes aún no está conectada. Vaya a Ajustes > Conexión de la lista de clientes e ingrese la URL y la clave. Mientras tanto puede escribir el cliente a mano.",
+      goSettings: "Abrir Ajustes", pickLoading: "Cargando clientes…", pickNone: "Ningún cliente coincide.", pickEmpty: "La lista está vacía.",
+      pickFresh: "{n} clientes · actualizado ahora", pickCached: "Sin conexión. Mostrando la lista guardada ({n} clientes, guardada {when}).",
+      pickFailNoCache: "No se pudo acceder a la lista de clientes y no hay nada guardado en este teléfono.",
+      picked: "Se llenó {name}",
+      savedSheet: "Guardado en la hoja", willSync: "Se sincronizará cuando haya conexión", syncPending: "Guardando en la hoja…",
+      syncBadKey: "La hoja rechazó la clave. Revise Ajustes > Conexión de la lista de clientes. Se sincronizará cuando se corrija.",
+      sheetTitle: "Conexión de la lista de clientes", sheetD: "Le permite elegir y agregar clientes en su hoja Artistry Suite Data.",
+      sheetShared: "Compartida con las otras aplicaciones Artistry en este dispositivo",
+      sheetUrl: "URL de conexión", sheetKey: "Clave privada", sheetKeyPh: "Pegue su clave", testConn: "Probar conexión",
+      testing: "Probando…", testNeed: "Primero ingrese la URL y la clave.", testOk: "Conectado. Se encontraron {n} clientes.", testOkNoList: "Conectado.",
+      testBadKey: "La URL respondió pero rechazó la clave. Revise la clave.", testFail: "No se pudo conectar. Revise la URL, su internet y que el script esté publicado para Cualquier persona."
+    }
+  };
+
+  function fmt(s, vars) { return String(s).replace(/\{(\w+)\}/g, function (m, k) { return vars && vars[k] != null ? vars[k] : m; }); }
+
+  /* ---------------- settings + shared connection ----------------
+     The connection (URL + key) lives ONLY in the shared localStorage key. It is held in memory as
+     conn.url / conn.key and is never written to route-settings, backups, or exports. */
+  var settings = { lang: "en", theme: "dark", sound: "on", callMethod: "ask" };
+  var conn = { url: "", key: "" };
+  var legacy = null;
+  try {
+    var ss = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
+    if (ss && typeof ss === "object") {
+      for (var k in settings) if (ss[k]) settings[k] = ss[k];
+      if (ss.sheetUrl && ss.sheetKey) legacy = { url: ss.sheetUrl, key: ss.sheetKey, own: true };
+    }
+  } catch (e) {}
+  function readSharedConnection() {
+    try {
+      var c = JSON.parse(localStorage.getItem(SUITE_CONN_KEY) || "null");
+      if (c && typeof c === "object" && (c.url || c.key)) {
+        conn.url = String(c.url || ""); conn.key = String(c.key || "");
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  function writeSharedConnection() {
+    try { localStorage.setItem(SUITE_CONN_KEY, JSON.stringify({ url: conn.url || "", key: conn.key || "" })); } catch (e) {}
+  }
+  function saveSettings() {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ lang: settings.lang, theme: settings.theme, sound: settings.sound, callMethod: settings.callMethod })); } catch (e) {}
+  }
+  // Auto-migration: shared key empty but an older local setting (this app's or Estimates' ae-settings) has URL + key.
+  if (!readSharedConnection()) {
+    if (!legacy) {
+      try {
+        var ae = JSON.parse(localStorage.getItem("ae-settings") || "null");
+        if (ae && ae.sheetUrl && ae.sheetKey) legacy = { url: ae.sheetUrl, key: ae.sheetKey };
+      } catch (e) {}
+    }
+    if (legacy) { conn.url = String(legacy.url); conn.key = String(legacy.key); writeSharedConnection(); }
+  }
+  if (legacy && legacy.own) saveSettings(); // strip the key out of route-settings
+  function t(key, vars) { var tb = UI[settings.lang] || UI.en; return fmt(tb[key] != null ? tb[key] : (UI.en[key] != null ? UI.en[key] : key), vars); }
+
+  /* ---------------- storage ---------------- */
+  function loadVisits() { try { var l = JSON.parse(localStorage.getItem(VISITS_KEY) || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+  function storeVisits(list) { try { localStorage.setItem(VISITS_KEY, JSON.stringify(list)); return true; } catch (e) { return false; } }
+  function byStatus(list, st) { return list.filter(function (v) { return v.status === st; }); }
+  function getVisit(id) { return loadVisits().filter(function (v) { return v.id === id; })[0] || null; }
+  function newId() { return "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+  var $ = function (id) { return document.getElementById(id); };
+  var startEl = $("start"), appEl = $("app"), muteBtn = $("mute-btn"), toastEl = $("toast");
+  var views = { planner: $("view-planner"), archive: $("view-archive"), settings: $("view-settings") };
+  var F = { client: $("client"), street: $("street"), city: $("city"), state: $("state"), zip: $("zip"), phone: $("phone"), email: $("email"), note: $("note") };
+
+  /* ---------------- sound (same as the other Artistry apps) ---------------- */
+  var audioCtx = null, buffers = { click: null, coin: null };
+  function getCtx() { var C = window.AudioContext || window.webkitAudioContext; if (!C) return null; if (!audioCtx) audioCtx = new C(); return audioCtx; }
+  function decode(ctx, data) {
+    return new Promise(function (res, rej) {
+      var done = false;
+      function ok(b) { if (!done) { done = true; res(b); } }
+      function no(e) { if (!done) { done = true; rej(e); } }
+      try { var r = ctx.decodeAudioData(data, ok, no); if (r && r.then) r.then(ok, no); } catch (e) { no(e); }
+    });
+  }
+  var soundsLoaded = false;
+  function loadSounds() {
+    if (soundsLoaded) return; soundsLoaded = true;
+    var ctx = getCtx(); if (!ctx) return;
+    ["click", "coin"].forEach(function (n) {
+      fetch("./sounds/" + n + ".mp3").then(function (r) { return r.arrayBuffer(); })
+        .then(function (d) { return decode(ctx, d); }).then(function (b) { buffers[n] = b; }).catch(function () {});
+    });
+  }
+  function muted() { return settings.sound === "off"; }
+  function playSound(name) {
+    if (muted()) return;
+    var ctx = getCtx(); if (!ctx) return;
+    if (ctx.state === "suspended") ctx.resume();
+    var b = buffers[name];
+    if (!b) { loadSounds(); return; }
+    var s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination);
+    try { s.start(0); } catch (e) {}
+  }
+  document.addEventListener("pointerdown", function once() { loadSounds(); var c = getCtx(); if (c && c.state === "suspended") c.resume(); }, { once: true });
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    var snd = b.getAttribute("data-sound"); if (snd === "none") return;
+    playSound(snd || "click");
+  });
+  function updateMuteUi() {
+    muteBtn.classList.toggle("is-muted", muted());
+    muteBtn.setAttribute("aria-pressed", muted() ? "true" : "false");
+    muteBtn.setAttribute("aria-label", muted() ? t("unmuteAria") : t("muteAria"));
+  }
+  muteBtn.addEventListener("click", function () {
+    settings.sound = muted() ? "on" : "off"; saveSettings(); updateMuteUi(); renderSettings(); playSound("click");
+  });
+
+  /* ---------------- toast ---------------- */
+  var toastTimer = null;
+  function toast(msg, warn, ms) {
+    toastEl.textContent = msg; toastEl.classList.toggle("warn", !!warn); toastEl.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove("show"); }, ms || 3200);
+  }
+
+  /* ---------------- navigation (same feel as the other Artistry apps) ---------------- */
+  var started = false, currentView = null;
+  function showView(name, push) {
+    for (var v in views) views[v].classList.toggle("hidden", v !== name);
+    currentView = name; closeMenu(); closeCall();
+    if (name === "archive") renderArchive();
+    if (name === "settings") renderSettings();
+    if (name === "planner") { renderLists(); setTimeout(ensureMap, 30); }
+    window.scrollTo(0, 0);
+    if (push !== false) { try { history.pushState({ view: name }, ""); } catch (e) {} }
+  }
+  function enterFromStart(name) {
+    var first = !started; started = true;
+    loadSounds(); playSound("click");
+    showView(name);
+    startEl.classList.toggle("quick", !first);
+    document.body.classList.add("is-ready"); document.body.classList.remove("on-start");
+    appEl.removeAttribute("aria-hidden"); startEl.setAttribute("aria-hidden", "true");
+    startEl.classList.add("fade-out");
+    setTimeout(function () { if (startEl.classList.contains("fade-out")) startEl.style.visibility = "hidden"; }, first ? 1500 : 500);
+  }
+  function goHome(fromPop) {
+    closeMenu(); closeCall();
+    startEl.style.visibility = ""; startEl.classList.add("quick"); startEl.removeAttribute("aria-hidden");
+    void startEl.offsetWidth;
+    startEl.classList.remove("fade-out"); document.body.classList.add("on-start");
+    appEl.setAttribute("aria-hidden", "true"); currentView = null;
+    if (!fromPop) { try { history.pushState({ view: "start" }, ""); } catch (e) {} }
+  }
+  $("go-planner").addEventListener("click", function () { enterFromStart("planner"); });
+  $("go-archive").addEventListener("click", function () { enterFromStart("archive"); });
+  $("go-settings").addEventListener("click", function () { enterFromStart("settings"); });
+  $("home-btn").addEventListener("click", function () { goHome(false); });
+  try { history.replaceState({ view: "start" }, ""); } catch (e) {}
+  window.addEventListener("popstate", function (e) {
+    var v = e.state && e.state.view; if (!started) return;
+    if (!v || v === "start") goHome(true);
+    else {
+      if (!startEl.classList.contains("fade-out")) { startEl.classList.add("fade-out"); document.body.classList.remove("on-start"); appEl.removeAttribute("aria-hidden"); }
+      showView(v, false);
+    }
+  });
+
+  /* ---------------- helpers ---------------- */
+  function escapeHtml(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function clean(s) { return String(s == null ? "" : s).trim().replace(/\s+/g, " "); }
+  function cityLine(v) {
+    var sz = [clean(v.state).toUpperCase(), clean(v.zip)].filter(Boolean).join(" ");
+    return [clean(v.city), sz].filter(Boolean).join(", ");
+  }
+  function fullAddress(v) { return [clean(v.street), cityLine(v)].filter(Boolean).join(", "); }
+  function todayNY() { return new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }); }
+  function niceDate(ymd) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymd || ""); if (!m) return ymd || "";
+    var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return d.toLocaleDateString(settings.lang === "es" ? "es-US" : "en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  }
+
+  /* ---------------- client form ---------------- */
+  var editingId = null, pickedClient = null, sheetBaseline = null;
+  function looksLikeEmail(s) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || "").trim()); }
+  function looksLikeZip(s) { return /^\d{5}(-?\d{4})?$/.test(String(s || "").trim()); }
+  function phoneDigits(s) { return String(s || "").replace(/\D/g, ""); }
+  function looksLikePhone(s) { var d = phoneDigits(s); return d.length === 10 || (d.length === 11 && d.charAt(0) === "1"); }
+  function renderContactWarn() {
+    var el = $("contact-warn"), msgs = [];
+    if ((F.email.value || "").trim() && !looksLikeEmail(F.email.value)) msgs.push(t("emailWarn"));
+    if ((F.zip.value || "").trim() && !looksLikeZip(F.zip.value)) msgs.push(t("zipWarn"));
+    if ((F.phone.value || "").trim() && !looksLikePhone(F.phone.value)) msgs.push(t("phoneWarn"));
+    el.textContent = msgs.join(" "); el.classList.toggle("hidden", !msgs.length);
+  }
+  ["email", "zip", "phone"].forEach(function (k) { F[k].addEventListener("input", renderContactWarn); });
+  F.state.addEventListener("input", function () {
+    var p = F.state.selectionStart, up = F.state.value.toUpperCase();
+    if (up !== F.state.value) { F.state.value = up; try { F.state.setSelectionRange(p, p); } catch (e) {} }
+  });
+  F.client.addEventListener("input", function () { F.client.classList.remove("need"); if (editingId) renderEditing(); });
+  function fillContact(src) {
+    src = src || {};
+    F.client.value = src.name || "";
+    F.street.value = src.street || ""; F.city.value = src.city || "";
+    F.state.value = (src.state || "").toUpperCase(); F.zip.value = src.zip || "";
+    F.phone.value = src.phone || ""; F.email.value = src.email || "";
+    renderContactWarn();
+  }
+  function contactSnapshot(src) {
+    src = src || {};
+    return {
+      name: String(src.name || "").trim(), street: String(src.street || "").trim(), city: String(src.city || "").trim(),
+      state: String(src.state || "").trim().toUpperCase(), zip: String(src.zip || "").trim(),
+      phone: String(src.phone || "").trim(), email: String(src.email || "").trim()
+    };
+  }
+  function formRecord() {
+    var c = contactSnapshot({ name: F.client.value, street: F.street.value, city: F.city.value, state: F.state.value, zip: F.zip.value, phone: F.phone.value, email: F.email.value });
+    c.note = String(F.note.value || "").trim();
+    return c;
+  }
+  function resetForm() {
+    editingId = null; pickedClient = null; sheetBaseline = null; closePicker();
+    Object.keys(F).forEach(function (k) { F[k].value = ""; F[k].classList.remove("need"); });
+    renderContactWarn(); renderEditing();
+  }
+  function renderEditing() {
+    var b = $("editing-banner");
+    $("add-btn").querySelector("span").textContent = editingId ? t("saveChanges") : t("addPending");
+    $("add-btn").classList.toggle("editing-mode", !!editingId);
+    $("edit-actions").classList.toggle("hidden", !editingId);
+    if (!editingId) { b.classList.add("hidden"); return; }
+    b.textContent = t("editing", { name: F.client.value.trim() || t("noName") }); b.classList.remove("hidden");
+  }
+  $("cancel-edit").addEventListener("click", function () { resetForm(); setSyncStatus(""); });
+
+  $("add-btn").addEventListener("click", function () {
+    var c = formRecord();
+    if (!c.name) { toast(t("needName"), true); F.client.classList.add("need"); F.client.focus(); return; }
+    var list = loadVisits(), now = new Date().toISOString(), rec;
+    if (editingId) {
+      rec = list.filter(function (v) { return v.id === editingId; })[0];
+      if (!rec) { resetForm(); return; }
+      Object.keys(c).forEach(function (k) { rec[k] = c[k]; });
+      if (pickedClient && pickedClient.id) rec.clientId = pickedClient.id;
+      if (sheetBaseline) rec.sheetSnapshot = sheetBaseline;
+      rec.updated = now;
+    } else {
+      if (byStatus(list, "pending").length >= MAX_PENDING) { toast(t("pendingFull"), true); return; }
+      rec = { id: newId(), clientId: (pickedClient && pickedClient.id) || "", status: "pending", created: now, updated: now, sheetSnapshot: sheetBaseline || null };
+      Object.keys(c).forEach(function (k) { rec[k] = c[k]; });
+      // new visits go to the end of the pending list (right after the last pending one)
+      var lastPending = -1; list.forEach(function (v, i) { if (v.status === "pending") lastPending = i; });
+      list.splice(lastPending + 1, 0, rec);
+    }
+    storeVisits(list);
+    var wasEditing = !!editingId;
+    playSound("coin");
+    toast(wasEditing ? t("updated") : (c.street ? t("added") : t("noAddress")), !c.street && !wasEditing);
+    resetForm(); renderLists();
+    syncVisitToSheet(rec);
+  });
+
+  /* ---------------- visit lists ---------------- */
+  var ICON = {
+    handle: '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="9" cy="5.5" r="1.7"/><circle cx="15" cy="5.5" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18.5" r="1.7"/><circle cx="15" cy="18.5" r="1.7"/></g></svg>',
+    more: '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></g></svg>',
+    call: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2z"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>',
+    del: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>',
+    down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 4h2v12l5.5-5.5 1.42 1.42L12 19.84l-7.92-7.92L5.5 10.5 11 16z"/></svg>',
+    up: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>',
+    archive: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.54 5.23 19.15 3.55A1.45 1.45 0 0 0 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23A1.98 1.98 0 0 0 3 6.5V19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5 6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z"/></svg>'
+  };
+  function geoState(v) {
+    if (!clean(v.street)) return "nostreet";
+    var g = geoCache[addrKey(v)];
+    if (g && g.lat != null) return "ok";
+    if (g && g.fail) return "fail";
+    return "finding";
+  }
+  function rowHtml(v, active, n) {
+    var addr = fullAddress(v), sub = "";
+    if (active) {
+      var parts = [], gs = geoState(v);
+      if (gs === "fail") parts.push('<span class="nopin">' + escapeHtml(t("noPin")) + "</span>");
+      else if (gs === "nostreet") parts.push('<span class="nopin">' + escapeHtml(t("noStreet")) + "</span>");
+      else if (gs === "finding" && geoPending()) parts.push("<span>" + escapeHtml(t("findingPin")) + "</span>");
+      if (v.note) parts.push('<span class="note">' + escapeHtml(v.note) + "</span>");
+      if (parts.length) sub = '<div class="sub">' + parts.join(" · ") + "</div>";
+    }
+    return '<div class="vrow" data-id="' + escapeHtml(v.id) + '">' +
+      '<span class="handle" role="button" aria-label="' + escapeHtml(t("dragAria")) + '">' + ICON.handle + "</span>" +
+      (active ? '<span class="num">' + n + "</span>" : "") +
+      '<div class="txt"><div class="line"><b>' + escapeHtml(v.name || t("noName")) + "</b>" + (addr ? ' <span class="addr">· ' + escapeHtml(addr) + "</span>" : "") + "</div>" + sub + "</div>" +
+      (active && phoneDigits(v.phone) ? '<button type="button" class="rbtn call" data-call="' + escapeHtml(v.id) + '" data-sound="none" aria-label="' + escapeHtml(t("callAria", { name: v.name })) + '">' + ICON.call + "</button>" : "") +
+      '<button type="button" class="rbtn more" data-menu="' + escapeHtml(v.id) + '" aria-label="' + escapeHtml(t("moreAria")) + '">' + ICON.more + "</button>" +
+      "</div>";
+  }
+  function renderLists() {
+    var list = loadVisits(), pend = byStatus(list, "pending"), act = byStatus(list, "active");
+    $("pending-list").innerHTML = pend.map(function (v) { return rowHtml(v, false); }).join("");
+    $("active-list").innerHTML = act.map(function (v, i) { return rowHtml(v, true, i + 1); }).join("");
+    $("pending-list").setAttribute("data-empty", t("pendingEmpty"));
+    $("active-list").setAttribute("data-empty", t("activeEmpty"));
+    var pc = $("pending-count"); pc.textContent = pend.length + " / " + MAX_PENDING; pc.classList.toggle("full", pend.length >= MAX_PENDING);
+    $("active-count").textContent = String(act.length);
+    act.forEach(ensureGeocode);
+    updateMap();
+  }
+  // Rebuild statuses + order from what's on screen after a drag.
+  function syncFromDom() {
+    var list = loadVisits(), byId = {};
+    list.forEach(function (v) { byId[v.id] = v; });
+    var ids = function (el) { return Array.prototype.map.call(el.querySelectorAll(".vrow"), function (r) { return r.getAttribute("data-id"); }); };
+    var pend = ids($("pending-list")), act = ids($("active-list")), out = [], seen = {};
+    pend.forEach(function (id) { if (byId[id] && !seen[id]) { if (byId[id].status !== "pending") byId[id].updated = new Date().toISOString(); byId[id].status = "pending"; out.push(byId[id]); seen[id] = 1; } });
+    act.forEach(function (id) { if (byId[id] && !seen[id]) { if (byId[id].status !== "active") byId[id].updated = new Date().toISOString(); byId[id].status = "active"; out.push(byId[id]); seen[id] = 1; } });
+    list.forEach(function (v) { if (!seen[v.id]) out.push(v); });
+    storeVisits(out);
+    clearRouteLinks();
+    renderLists();
+  }
+  var sortOpts = {
+    group: {
+      name: "visits",
+      put: function (to, from) {
+        if (to.el.id === "pending-list" && from.el.id !== "pending-list") return to.el.querySelectorAll(".vrow").length < MAX_PENDING;
+        return true;
+      }
+    },
+    handle: ".handle", draggable: ".vrow", animation: 160,
+    ghostClass: "sortable-ghost", chosenClass: "sortable-chosen", dragClass: "sortable-drag",
+    forceFallback: true, fallbackOnBody: true, fallbackTolerance: 2,
+    scroll: true, bubbleScroll: true, scrollSensitivity: 70, scrollSpeed: 14,
+    emptyInsertThreshold: 24,
+    onStart: function () { closeMenu(); cancelPress(); if (navigator.vibrate) try { navigator.vibrate(10); } catch (e) {} },
+    onEnd: function () { playSound("click"); syncFromDom(); }
+  };
+  if (window.Sortable) {
+    window.Sortable.create($("pending-list"), sortOpts);
+    window.Sortable.create($("active-list"), sortOpts);
+  }
+
+  function moveVisit(id, status) {
+    var list = loadVisits(), v = null, i = -1;
+    list.forEach(function (x, n) { if (x.id === id) { v = x; i = n; } });
+    if (!v) return false;
+    if (status === "pending" && v.status !== "pending" && byStatus(list, "pending").length >= MAX_PENDING) { toast(t("pendingFull"), true); return false; }
+    list.splice(i, 1);
+    v.status = status; v.updated = new Date().toISOString();
+    if (status === "archived") { v.visited = todayNY(); v.archivedAt = v.updated; }
+    if (status === "pending") { delete v.archivedAt; }
+    var last = -1; list.forEach(function (x, n) { if (x.status === status) last = n; });
+    if (status === "archived") list.push(v); else list.splice(last + 1, 0, v);
+    storeVisits(list); clearRouteLinks();
+    return v;
+  }
+  function deleteVisit(id) {
+    var v = getVisit(id); if (!v) return;
+    if (!window.confirm(t("confirmDelete", { name: v.name || t("noName") }))) return;
+    storeVisits(loadVisits().filter(function (x) { return x.id !== id; }));
+    storeQueue(loadQueue().filter(function (x) { return x.visitId !== id; }));
+    if (editingId === id) resetForm();
+    clearRouteLinks(); renderLists(); toast(t("deleted"));
+  }
+  function archiveVisit(id) {
+    var v = moveVisit(id, "archived"); if (!v) return;
+    playSound("coin"); renderLists(); toast(t("archived", { date: niceDate(v.visited) }));
+  }
+  function openVisit(id) {
+    var v = getVisit(id); if (!v) return;
+    resetForm();
+    editingId = id;
+    fillContact(v); F.note.value = v.note || "";
+    pickedClient = v.clientId ? { id: v.clientId, name: v.name } : null;
+    sheetBaseline = v.sheetSnapshot || null;
+    renderEditing(); setSyncStatus("");
+    $("client-section").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  /* ---------------- popup menu ---------------- */
+  var menuEl = $("menu");
+  function openMenu(anchor, items) {
+    menuEl.innerHTML = items.map(function (it, i) {
+      return '<button type="button" role="menuitem" data-mi="' + i + '"' + (it.danger ? ' class="danger"' : "") + ">" + (ICON[it.icon] || "") + "<span>" + escapeHtml(it.label) + "</span></button>";
+    }).join("");
+    menuEl._items = items; menuEl._y = window.scrollY;
+    menuEl.classList.remove("hidden");
+    var r = anchor.getBoundingClientRect(), mw = menuEl.offsetWidth, mh = menuEl.offsetHeight;
+    var left = Math.min(window.innerWidth - mw - 8, Math.max(8, r.right - mw));
+    var top = r.bottom + 4; if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 4);
+    menuEl.style.left = left + "px"; menuEl.style.top = top + "px";
+  }
+  function closeMenu() { menuEl.classList.add("hidden"); menuEl._items = null; }
+  menuEl.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-mi]"); if (!b || !menuEl._items) return;
+    var it = menuEl._items[Number(b.dataset.mi)]; closeMenu(); if (it && it.run) it.run();
+  });
+  document.addEventListener("pointerdown", function (e) {
+    if (menuEl.classList.contains("hidden")) return;
+    if (!menuEl.contains(e.target) && !e.target.closest("[data-menu]")) closeMenu();
+  }, true);
+  window.addEventListener("scroll", function () {
+    if (!pressOpen && !menuEl.classList.contains("hidden") && Math.abs(window.scrollY - (menuEl._y || 0)) > 40) closeMenu();
+  }, { passive: true });
+  function rowMenu(id, anchor) {
+    var v = getVisit(id); if (!v) return;
+    var items = [{ label: t("openEdit"), icon: "edit", run: function () { openVisit(id); } }];
+    if (v.status === "pending") items.push({ label: t("toActive"), icon: "down", run: function () { if (moveVisit(id, "active")) renderLists(); } });
+    if (v.status === "active") {
+      items.push({ label: t("toPending"), icon: "up", run: function () { if (moveVisit(id, "pending")) renderLists(); } });
+      items.push({ label: t("archiveIt"), icon: "archive", run: function () { archiveVisit(id); } });
+    }
+    items.push({ label: t("del"), icon: "del", danger: true, run: function () { deleteVisit(id); } });
+    openMenu(anchor, items);
+  }
+  views.planner.addEventListener("click", function (e) {
+    var m = e.target.closest("[data-menu]");
+    if (m) { if (!menuEl.classList.contains("hidden") && menuEl._for === m) { closeMenu(); return; } rowMenu(m.dataset.menu, m); menuEl._for = m; return; }
+    var c = e.target.closest("[data-call]");
+    if (c) { startCall(c.dataset.call); return; }
+  });
+
+  /* ---------------- long-press on an Active row -> Archive (drag only starts from the handle) ---------------- */
+  var pressTimer = null, pressRow = null, pressX = 0, pressY = 0, pressOpen = false, suppressClick = false;
+  function cancelPress() { if (pressTimer) clearTimeout(pressTimer); pressTimer = null; if (pressRow) pressRow.classList.remove("pressing"); pressRow = null; }
+  var activeEl = $("active-list");
+  activeEl.addEventListener("pointerdown", function (e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.target.closest(".handle, .rbtn")) return;
+    var row = e.target.closest(".vrow"); if (!row) return;
+    cancelPress();
+    pressRow = row; pressX = e.clientX; pressY = e.clientY; row.classList.add("pressing");
+    pressTimer = setTimeout(function () {
+      var id = row.getAttribute("data-id"); pressTimer = null; row.classList.remove("pressing");
+      if (navigator.vibrate) try { navigator.vibrate(25); } catch (x) {}
+      suppressClick = true; pressOpen = true;
+      openMenu(row, [{ label: t("archiveIt"), icon: "archive", run: function () { archiveVisit(id); } }]);
+      menuEl._for = null;
+      setTimeout(function () { pressOpen = false; }, 400);
+    }, 550);
+  });
+  activeEl.addEventListener("pointermove", function (e) {
+    if (!pressTimer) return;
+    if (Math.abs(e.clientX - pressX) > 10 || Math.abs(e.clientY - pressY) > 10) cancelPress();
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(function (ev) { activeEl.addEventListener(ev, function () { if (pressTimer) cancelPress(); }); });
+  activeEl.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  activeEl.addEventListener("click", function (e) { if (suppressClick) { suppressClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  $("pending-list").addEventListener("contextmenu", function (e) { if (e.target.closest(".vrow")) e.preventDefault(); });
+
+  /* ---------------- calling: Phone (tel:) or Google Voice ---------------- */
+  function e164(p) {
+    var d = phoneDigits(p);
+    if (d.length === 10) return "+1" + d;
+    if (d.length === 11 && d.charAt(0) === "1") return "+" + d;
+    return d ? "+" + d : "";
+  }
+  function telUrl(p) { return "tel:" + e164(p); }
+  function voiceWebUrl(p) { return "https://voice.google.com/calls?a=nc," + encodeURIComponent(e164(p)); }
+  // Android Chrome intent: hand tel:+1XXXXXXXXXX to the Google Voice app only; if Voice can't take it,
+  // Chrome opens the fallback (Google Voice on the web with the number ready).
+  function voiceIntentUrl(p) {
+    return "intent:" + e164(p) + "#Intent;scheme=tel;package=" + VOICE_PKG + ";S.browser_fallback_url=" + encodeURIComponent(voiceWebUrl(p)) + ";end";
+  }
+  function isAndroid() { return /Android/i.test(navigator.userAgent || ""); }
+  function voiceUrl(p) { return isAndroid() ? voiceIntentUrl(p) : voiceWebUrl(p); }
+  var callSheet = $("call-sheet"), backdrop = $("sheet-backdrop");
+  function startCall(id) {
+    var v = getVisit(id); if (!v) return;
+    if (!phoneDigits(v.phone)) { toast(t("noPhone"), true); return; }
+    playSound("click");
+    if (settings.callMethod === "phone") { location.href = telUrl(v.phone); return; }
+    if (settings.callMethod === "voice") { location.href = voiceUrl(v.phone); return; }
+    $("call-title").textContent = t("callWho", { name: v.name || t("noName") });
+    $("call-number").textContent = v.phone;
+    $("call-phone").setAttribute("href", telUrl(v.phone));
+    $("call-voice").setAttribute("href", voiceUrl(v.phone));
+    callSheet.classList.remove("hidden"); backdrop.classList.remove("hidden");
+  }
+  function closeCall() { callSheet.classList.add("hidden"); backdrop.classList.add("hidden"); }
+  $("call-cancel").addEventListener("click", closeCall);
+  backdrop.addEventListener("click", closeCall);
+  ["call-phone", "call-voice"].forEach(function (id) { $(id).addEventListener("click", function () { setTimeout(closeCall, 300); }); });
+
+  /* ---------------- geocoding (free Nominatim: 1 request / second max, cached per address) ---------------- */
+  var geoCache = {};
+  try { geoCache = JSON.parse(localStorage.getItem(GEO_KEY) || "{}") || {}; } catch (e) { geoCache = {}; }
+  Object.keys(geoCache).forEach(function (k) { var g = geoCache[k]; if (g && g.fail && Date.now() - (g.t || 0) > GEO_FAIL_RETRY_MS) delete geoCache[k]; });
+  function saveGeo() { try { localStorage.setItem(GEO_KEY, JSON.stringify(geoCache)); } catch (e) {} }
+  function addrKey(v) { return fullAddress(v).toLowerCase(); }
+  var geoQueue = [], geoBusy = false, lastGeoAt = 0, geoNet = {};
+  function geoPending() { return geoBusy || geoQueue.length > 0; }
+  function ensureGeocode(v) {
+    if (!clean(v.street)) return;
+    var key = addrKey(v);
+    if (geoCache[key] || geoNet[key] || geoQueue.indexOf(key) >= 0) return;
+    geoQueue.push(key); pumpGeo();
+  }
+  function pumpGeo() {
+    if (geoBusy || !geoQueue.length) return;
+    if (navigator.onLine === false) { updateMapStatus(); return; }
+    geoBusy = true;
+    var wait = Math.max(0, lastGeoAt + 1100 - Date.now());
+    setTimeout(function () {
+      var key = geoQueue.shift();
+      lastGeoAt = Date.now();
+      var u = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us&q=" + encodeURIComponent(key);
+      fetch(u, { headers: { "Accept": "application/json", "Accept-Language": "en" } }).then(function (r) {
+        if (!r.ok) throw new Error("http-" + r.status);
+        return r.json();
+      }).then(function (j) {
+        if (Array.isArray(j) && j[0] && isFinite(parseFloat(j[0].lat))) geoCache[key] = { lat: parseFloat(j[0].lat), lon: parseFloat(j[0].lon), t: Date.now() };
+        else geoCache[key] = { fail: 1, t: Date.now() };
+        saveGeo();
+      }, function () { geoNet[key] = 1; /* network trouble: don't cache, try again next app open */ })
+        .then(function () { geoBusy = false; if (currentView === "planner") renderLists(); pumpGeo(); });
+    }, wait);
+  }
+  window.addEventListener("online", function () { geoNet = {}; if (currentView === "planner") renderLists(); });
+
+  /* ---------------- map (Leaflet + OpenStreetMap tiles) ---------------- */
+  var map = null, pinLayer = null, lastFitSig = "", tileErrors = 0;
+  function ensureMap() {
+    if (!window.L || currentView !== "planner") return;
+    if (!map) {
+      map = L.map("map", { zoomControl: true, tap: true, scrollWheelZoom: true }).setView(HOME_VIEW, 10);
+      var tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'
+      }).addTo(map);
+      tiles.on("tileerror", function () { tileErrors++; updateMapStatus(); });
+      tiles.on("tileload", function () { if (tileErrors) { tileErrors = 0; updateMapStatus(); } });
+      pinLayer = L.layerGroup().addTo(map);
+    }
+    map.invalidateSize();
+    updateMap(true);
+  }
+  function updateMap(force) {
+    if (!map) { updateMapStatus(); return; }
+    var act = byStatus(loadVisits(), "active");
+    pinLayer.clearLayers();
+    var pts = [], sig = [];
+    act.forEach(function (v, i) {
+      var g = geoCache[addrKey(v)];
+      if (!clean(v.street) || !g || g.lat == null) return;
+      var icon = L.divIcon({ className: "", html: '<div class="pin"><span>' + (i + 1) + "</span></div>", iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28] });
+      L.marker([g.lat, g.lon], { icon: icon, title: v.name }).bindPopup("<b>" + escapeHtml(i + 1 + ". " + v.name) + "</b><br>" + escapeHtml(fullAddress(v))).addTo(pinLayer);
+      pts.push([g.lat, g.lon]); sig.push(g.lat.toFixed(5) + "," + g.lon.toFixed(5));
+    });
+    var s = sig.slice().sort().join("|");
+    if (force || s !== lastFitSig) {
+      lastFitSig = s;
+      if (!pts.length) map.setView(HOME_VIEW, 10);
+      else if (pts.length === 1) map.setView(pts[0], 14);
+      else if (pts.length > 1) map.fitBounds(pts, { padding: [36, 36], maxZoom: 15 });
+    }
+    updateMapStatus(act, pts.length);
+  }
+  function updateMapStatus(act, placed) {
+    var el = $("map-status"); if (!el) return;
+    act = act || byStatus(loadVisits(), "active");
+    if (placed == null) placed = act.filter(function (v) { var g = geoCache[addrKey(v)]; return clean(v.street) && g && g.lat != null; }).length;
+    var msg = "", warn = false;
+    if (navigator.onLine === false || tileErrors > 3) { msg = t("mapOffline"); warn = true; }
+    else if (!act.length) msg = t("mapEmpty");
+    else {
+      msg = t("mapCount", { n: placed, total: act.length });
+      var missing = act.filter(function (v) { var gs = geoState(v); return gs === "fail" || gs === "nostreet"; }).length;
+      if (missing) { msg += t("mapMissing", { m: missing }); warn = true; }
+      if (geoPending()) msg += " " + t("mapFinding");
+    }
+    el.textContent = msg; el.className = "hint" + (warn ? " warn" : "");
+  }
+
+  /* ---------------- Create Route (Google Maps directions links) ---------------- */
+  function routeStops() {
+    var act = byStatus(loadVisits(), "active"), stops = [], skipped = 0;
+    act.forEach(function (v) { var a = fullAddress(v); if (clean(v.street) && a) stops.push(a); else skipped++; });
+    return { stops: stops, skipped: skipped };
+  }
+  // No origin = Google Maps starts from the phone's current location. Up to 9 waypoints + 1 destination per link;
+  // longer days are split, and each later link starts at the previous link's last stop.
+  function buildRouteLinks(stops) {
+    var links = [], i = 0, origin = null, originIdx = 0;
+    while (i < stops.length) {
+      var chunk = stops.slice(i, i + MAX_WAYPOINTS + 1);
+      var dest = chunk[chunk.length - 1], wps = chunk.slice(0, -1);
+      var u = "https://www.google.com/maps/dir/?api=1";
+      if (origin) u += "&origin=" + encodeURIComponent(origin);
+      u += "&destination=" + encodeURIComponent(dest);
+      if (wps.length) u += "&waypoints=" + wps.map(encodeURIComponent).join("%7C");
+      u += "&travelmode=driving";
+      links.push({ url: u, a: i + 1, b: i + chunk.length, from: origin ? originIdx : 0 });
+      origin = dest; originIdx = i + chunk.length; i += chunk.length;
+    }
+    return links;
+  }
+  function clearRouteLinks() { var b = $("route-links"); b.innerHTML = ""; b.classList.add("hidden"); }
+  $("route-btn").addEventListener("click", function () {
+    var r = routeStops(), box = $("route-links");
+    if (!r.stops.length) { toast(t("routeNone"), true); clearRouteLinks(); return; }
+    var links = buildRouteLinks(r.stops), h = "";
+    if (links.length > 1) h += '<p class="hint warn">' + escapeHtml(t("routeSplit", { n: r.stops.length, k: links.length })) + "</p>";
+    links.forEach(function (l, i) {
+      var title = links.length === 1 ? t("routeOne") : t("routeN", { i: i + 1, total: links.length });
+      var d = links.length === 1 ? t("routeOneD", { n: r.stops.length }) : (i === 0 ? t("routeFirstD", { a: l.a, b: l.b }) : t("routeNextD", { from: l.from, a: l.a, b: l.b }));
+      h += '<a class="rl" href="' + escapeHtml(l.url) + '" target="_blank" rel="noopener" data-route="' + i + '"><b>' + escapeHtml(title) + "</b><span>" + escapeHtml(d) + "</span></a>";
+    });
+    if (r.skipped) h += '<p class="hint warn">' + escapeHtml(t("routeSkipped", { n: r.skipped })) + "</p>";
+    box.innerHTML = h; box.classList.remove("hidden");
+    if (links.length === 1 && !window.__rtNoOpen) window.open(links[0].url, "_blank", "noopener");
+  });
+
+  /* ---------------- client list (Google Sheet via Apps Script) — same protocol as Estimates v1.4 ---------------- */
+  function sheetConfigured() { return !!(conn.url && conn.key); }
+  function loadCache() { try { var c = JSON.parse(localStorage.getItem(CLIENTS_KEY) || "null"); return c && Array.isArray(c.clients) ? c : null; } catch (e) { return null; } }
+  function saveCache(clients) { try { localStorage.setItem(CLIENTS_KEY, JSON.stringify({ saved: new Date().toISOString(), clients: clients })); } catch (e) {} }
+  function sheetCall(params) {
+    var u;
+    try { u = new URL(conn.url.trim()); } catch (e) { return Promise.reject(new Error("bad-url")); }
+    Object.keys(params).forEach(function (k) { u.searchParams.set(k, params[k]); });
+    u.searchParams.set("key", conn.key.trim());
+    return fetch(u.toString(), { method: "GET", redirect: "follow", cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("http-" + r.status);
+      return r.json();
+    }).then(function (j) {
+      if (!j || j.ok !== true) throw new Error(j && j.error === "unauthorized" ? "unauthorized" : (j && j.error) || "bad-response");
+      return j;
+    });
+  }
+  function fetchClients() {
+    return sheetCall({ action: "list" }).then(function (j) { var list = Array.isArray(j.clients) ? j.clients : []; saveCache(list); pickList = list; return list; });
+  }
+  function sheetUpsert(client) { return sheetCall({ action: "upsert", client: JSON.stringify(client) }); }
+
+  function findCachedRow(id) {
+    var c = loadCache(); if (!c || !id) return null;
+    for (var i = 0; i < c.clients.length; i++) if (c.clients[i].id === id) return c.clients[i];
+    return null;
+  }
+  function setSyncStatus(msg, kind) { var el = $("sheet-sync"); el.textContent = msg || ""; el.className = "hint" + (kind ? " " + kind : ""); }
+  function normKey(name, street) {
+    return String(name || "").trim().toLowerCase().replace(/\s+/g, " ") + "\t" + String(street || "").trim().toLowerCase().replace(/\s+/g, " ");
+  }
+  function findClientMatch(list, name, street) {
+    if (!list) return null;
+    var key = normKey(name, street);
+    for (var i = 0; i < list.length; i++) if (normKey(list[i].name, list[i].street) === key) return list[i];
+    return null;
+  }
+  function loadQueue() { try { var q = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]"); return Array.isArray(q) ? q : []; } catch (e) { return []; } }
+  function storeQueue(q) { try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); } catch (e) {} }
+  function queueWrite(visitId, client) {
+    var q = loadQueue().filter(function (x) { return x.visitId !== visitId; });
+    q.push({ visitId: visitId, client: client, queued: new Date().toISOString() });
+    storeQueue(q);
+  }
+  function patchSavedVisit(visitId, fields) {
+    var list = loadVisits(), changed = false;
+    list.forEach(function (x) { if (x.id !== visitId) return; Object.keys(fields).forEach(function (k) { x[k] = fields[k]; }); changed = true; });
+    if (changed) storeVisits(list);
+    if (editingId === visitId && fields.clientId) { pickedClient = pickedClient || { id: fields.clientId, name: F.client.value.trim() }; pickedClient.id = fields.clientId; }
+  }
+  function patchClientCache(row) {
+    if (!row || !row.id) return;
+    var c = loadCache(), list = c ? c.clients.slice() : [], i = -1;
+    list.forEach(function (x, n) { if (x.id === row.id) i = n; });
+    var next = i >= 0 ? Object.assign({}, list[i]) : { phone: "", email: "", city: "", state: "", zip: "", street: "" };
+    Object.keys(row).forEach(function (k) { if (row[k] || i < 0) next[k] = row[k]; }); // never blank a cached value either
+    if (i >= 0) list[i] = next; else list.push(next);
+    saveCache(list); pickList = list;
+  }
+  // Only changed, non-empty fields for a known client; every entered field for a new one. Always updatedBy = Route.
+  // loose = the row was found by the name + street duplicate guard: differences in case or spacing only
+  // don't count as changes, so a hand-typed "ROSA  MENDEZ" never overwrites the sheet's "Rosa Mendez".
+  function looseEq(a, b) { return String(a || "").trim().toLowerCase().replace(/\s+/g, " ") === String(b || "").trim().toLowerCase().replace(/\s+/g, " "); }
+  function buildSheetClient(rec, clientId, baseline, loose) {
+    var payload = {}, current = contactSnapshot(rec), fields = ["name", "street", "city", "state", "zip", "phone", "email"];
+    if (clientId) {
+      payload.id = clientId;
+      var base = contactSnapshot(baseline || {});
+      fields.forEach(function (k) { if (current[k] && current[k] !== base[k] && !(loose && looseEq(current[k], base[k]))) payload[k] = current[k]; });
+    } else {
+      payload.addedBy = APP_NAME;
+      fields.forEach(function (k) { if (current[k]) payload[k] = current[k]; });
+    }
+    payload.updatedBy = APP_NAME;
+    return payload;
+  }
+  function resolveClient(rec) {
+    function pack(id, row) { return { id: id || "", row: row || null }; }
+    if (rec.clientId) {
+      return fetchClients().then(function (list) {
+        var row = null; list.forEach(function (c) { if (c.id === rec.clientId) row = c; });
+        return pack(rec.clientId, row || findCachedRow(rec.clientId));
+      }, function () { return pack(rec.clientId, findCachedRow(rec.clientId)); });
+    }
+    var cache = loadCache(), fromCache = findClientMatch(cache && cache.clients, rec.name, rec.street);
+    return fetchClients().then(function (list) {
+      var row = findClientMatch(list, rec.name, rec.street) || fromCache;
+      return pack(row && row.id, row);
+    }, function () { return pack(fromCache && fromCache.id, fromCache); });
+  }
+  function applySheetResult(visitId, rec, result, payload) {
+    var id = (result && result.id) || payload.id || rec.clientId || "";
+    var snap = contactSnapshot(rec);
+    patchSavedVisit(visitId, id ? { clientId: id, sheetSnapshot: snap } : { sheetSnapshot: snap });
+    if (editingId === visitId) sheetBaseline = snap;
+    var row = { id: id }; ["name", "street", "city", "state", "zip", "phone", "email"].forEach(function (k) { row[k] = snap[k]; });
+    patchClientCache(row);
+    fetchClients().catch(function () {});
+    setSyncStatus(t("savedSheet"));
+  }
+  function failStatus(err) {
+    if (err && err.message === "unauthorized") setSyncStatus(t("syncBadKey"), "bad");
+    else setSyncStatus(t("willSync"), "warn");
+  }
+  function syncVisitToSheet(rec) {
+    if (!sheetConfigured()) { setSyncStatus(""); return Promise.resolve(); }
+    setSyncStatus(t("syncPending"));
+    return resolveClient(rec).then(function (resolved) {
+      var id = (resolved && resolved.id) || "";
+      if (!rec.clientId && resolved && resolved.row) { // duplicate-guard match: adopt the sheet's spelling locally
+        var fix = {};
+        ["name", "street", "city", "state", "zip"].forEach(function (k) { var a = rec[k], b = resolved.row[k]; if (a && b && a !== b && looseEq(a, b)) fix[k] = String(b); });
+        if (Object.keys(fix).length) { patchSavedVisit(rec.id, fix); Object.keys(fix).forEach(function (k) { rec[k] = fix[k]; }); if (currentView === "planner") renderLists(); }
+      }
+      var baseline = (resolved && resolved.row) ? contactSnapshot(resolved.row) : (rec.sheetSnapshot || null);
+      var payload = buildSheetClient(rec, id, baseline, !rec.clientId);
+      if (id && Object.keys(payload).length <= 2) { applySheetResult(rec.id, rec, { id: id }, payload); return; } // nothing changed
+      return sheetUpsert(payload).then(function (result) { applySheetResult(rec.id, rec, result, payload); },
+        function (err) { queueWrite(rec.id, payload); failStatus(err); });
+    }, function (err) {
+      queueWrite(rec.id, buildSheetClient(rec, rec.clientId || "", rec.sheetSnapshot || null)); failStatus(err);
+    });
+  }
+  var flushing = false;
+  function flushSheetQueue() {
+    if (flushing || !sheetConfigured()) return Promise.resolve();
+    var q = loadQueue(); if (!q.length) return Promise.resolve();
+    flushing = true;
+    return new Promise(function (done) {
+      var run = function (i) {
+        if (i >= q.length) { flushing = false; if (!loadQueue().length) setSyncStatus(t("savedSheet")); done(); return; }
+        var item = q[i];
+        // A queued "create" may already exist now (added by another app meanwhile): run the duplicate guard again.
+        var pre = item.client.id ? Promise.resolve(item.client) : fetchClients().then(function (list) {
+          var m = findClientMatch(list, item.client.name, item.client.street);
+          return m ? buildSheetClient(item.client, m.id, contactSnapshot(m), true) : item.client;
+        }, function () { return item.client; });
+        pre.then(function (payload) { return sheetUpsert(payload).then(function (result) { return { result: result, payload: payload }; }); }).then(function (r) {
+          var rec = getVisit(item.visitId) || { id: item.visitId, name: item.client.name || "", street: item.client.street || "" };
+          applySheetResult(item.visitId, rec, r.result, r.payload);
+          storeQueue(loadQueue().filter(function (x) { return x.visitId !== item.visitId || x.queued !== item.queued; }));
+          run(i + 1);
+        }, function (err) { flushing = false; failStatus(err); done(); });
+      };
+      run(0);
+    });
+  }
+
+  /* ---------------- Pick client from list (newest first) ---------------- */
+  var pickList = [];
+  function whenText(iso) {
+    var d = new Date(iso); if (isNaN(d)) return "";
+    return d.toLocaleString(settings.lang === "es" ? "es-US" : "en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  }
+  function closePicker() { $("pick-panel").classList.add("hidden"); }
+  function norm(s) { return String(s || "").toLowerCase(); }
+  function newestFirst(list) { return (list || []).slice().reverse(); }
+  function renderPickList() {
+    var q = norm($("pick-search").value).trim();
+    var items = newestFirst(pickList).filter(function (c) {
+      if (!q) return true;
+      return norm(c.name).indexOf(q) >= 0 || norm(c.street).indexOf(q) >= 0 || norm(c.city).indexOf(q) >= 0;
+    });
+    var box = $("pick-list");
+    if (!items.length) { box.innerHTML = '<p class="empty">' + escapeHtml(pickList.length ? t("pickNone") : t("pickEmpty")) + "</p>"; return; }
+    box.innerHTML = items.map(function (c) {
+      var line2 = [c.street, cityLine(c)].filter(Boolean).join(" · ");
+      return '<button type="button" class="pick-item" data-pick="' + escapeHtml(c.id) + '"><span class="pn">' + escapeHtml(c.name) + '</span><span class="pa">' + escapeHtml(line2) + "</span></button>";
+    }).join("");
+  }
+  function openPicker() {
+    var panel = $("pick-panel"), status = $("pick-status");
+    panel.classList.remove("hidden");
+    $("pick-search").value = "";
+    if (!sheetConfigured()) {
+      $("pick-search").classList.add("hidden");
+      status.className = "hint warn"; status.textContent = t("pickNeedSetup");
+      $("pick-list").innerHTML = '<button type="button" class="ghost small" id="pick-settings">' + escapeHtml(t("goSettings")) + "</button>";
+      return;
+    }
+    $("pick-search").classList.remove("hidden");
+    var cache = loadCache();
+    pickList = cache ? cache.clients : [];
+    renderPickList();
+    status.className = "hint"; status.textContent = t("pickLoading");
+    fetchClients().then(function (list) {
+      status.className = "hint"; status.textContent = t("pickFresh", { n: list.length }); renderPickList();
+    }, function (err) {
+      var c = loadCache();
+      if (err && err.message === "unauthorized") { status.className = "hint bad"; status.textContent = t("testBadKey"); }
+      else if (c) { status.className = "hint warn"; status.textContent = t("pickCached", { n: c.clients.length, when: whenText(c.saved) }); }
+      else { status.className = "hint bad"; status.textContent = t("pickFailNoCache"); }
+    });
+  }
+  $("pick-btn").addEventListener("click", function () { if ($("pick-panel").classList.contains("hidden")) openPicker(); else closePicker(); });
+  $("pick-close").addEventListener("click", closePicker);
+  $("pick-search").addEventListener("input", renderPickList);
+  $("pick-panel").addEventListener("click", function (e) {
+    if (e.target.closest("#pick-settings")) { closePicker(); showView("settings"); return; }
+    var b = e.target.closest("[data-pick]"); if (!b) return;
+    var c = pickList.filter(function (x) { return x.id === b.dataset.pick; })[0]; if (!c) return;
+    pickedClient = { id: c.id, name: c.name };
+    sheetBaseline = contactSnapshot(c);
+    fillContact(c);
+    closePicker(); toast(t("picked", { name: c.name }));
+  });
+
+  /* ---------------- Settings ---------------- */
+  $("sheet-url").addEventListener("input", function () { conn.url = this.value.trim(); writeSharedConnection(); });
+  $("sheet-key").addEventListener("input", function () { conn.key = this.value.trim(); writeSharedConnection(); });
+  $("sheet-test").addEventListener("click", function () {
+    var st = $("sheet-status");
+    conn.url = $("sheet-url").value.trim(); conn.key = $("sheet-key").value.trim(); writeSharedConnection();
+    if (!sheetConfigured()) { st.className = "hint warn"; st.textContent = t("testNeed"); return; }
+    st.className = "hint"; st.textContent = t("testing");
+    sheetCall({ action: "ping" }).then(function () {
+      st.className = "hint"; st.textContent = t("testOkNoList");
+      fetchClients().then(function (list) { st.textContent = t("testOk", { n: list.length }); }, function () {});
+      flushSheetQueue();
+    }, function (err) { st.className = "hint bad"; st.textContent = err && err.message === "unauthorized" ? t("testBadKey") : t("testFail"); });
+  });
+  function renderSettings() {
+    document.querySelectorAll("[data-setting]").forEach(function (b) {
+      var on = settings[b.dataset.setting] === b.dataset.value;
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    var l = loadVisits();
+    $("backup-count").textContent = t("backupCount", { p: byStatus(l, "pending").length, a: byStatus(l, "active").length, r: byStatus(l, "archived").length });
+    readSharedConnection();
+    if (document.activeElement !== $("sheet-url")) $("sheet-url").value = conn.url || "";
+    if (document.activeElement !== $("sheet-key")) $("sheet-key").value = conn.key || "";
+    $("version-label").textContent = "Artistry Route · " + APP_VERSION;
+  }
+  $("view-settings").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-setting]"); if (!b) return;
+    settings[b.dataset.setting] = b.dataset.value; saveSettings();
+    if (b.dataset.setting === "theme") applyTheme();
+    if (b.dataset.setting === "lang") applyLanguage();
+    if (b.dataset.setting === "sound") updateMuteUi();
+    renderSettings();
+  });
+
+  /* ---------------- Backup / restore (visits only; never the connection) ---------------- */
+  function backupName() {
+    var d = new Date(), p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return "artistry-route-backup-" + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + ".json";
+  }
+  function backupJson() {
+    var visits = loadVisits().map(function (v) { var c = Object.assign({}, v); delete c.key; delete c.sheetKey; return c; });
+    return JSON.stringify({ app: "artistry-route", version: APP_VERSION, exported: new Date().toISOString(), visits: visits }, null, 2);
+  }
+  function downloadBlob(blob, name) {
+    var url = URL.createObjectURL(blob), a = document.createElement("a");
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 8000);
+  }
+  $("backup-btn").addEventListener("click", function () {
+    if (!loadVisits().length) { toast(t("backupNone"), true); return; }
+    var name = backupName(), blob = new Blob([backupJson()], { type: "application/json" }), files = null;
+    try { files = [new File([blob], name, { type: "application/json" })]; } catch (e) {}
+    var canShare = false; try { canShare = !!(files && navigator.share && navigator.canShare && navigator.canShare({ files: files })); } catch (e) {}
+    if (canShare) {
+      navigator.share({ files: files, title: name }).then(function () { toast(t("backupDone")); }, function (err) {
+        if (err && err.name === "AbortError") return; downloadBlob(blob, name); toast(t("backupDone"));
+      });
+    } else { downloadBlob(blob, name); toast(t("backupDone")); }
+  });
+  $("restore-btn").addEventListener("click", function () { $("restore-file").value = ""; $("restore-file").click(); });
+  $("restore-file").addEventListener("change", function () {
+    var file = this.files && this.files[0]; if (!file) return;
+    var r = new FileReader();
+    r.onload = function () {
+      var data; try { data = JSON.parse(r.result); } catch (e) { toast(t("restoreBad"), true); return; }
+      var incoming = data && data.app === "artistry-route" && Array.isArray(data.visits) ? data.visits : null;
+      if (!incoming) { toast(t("restoreBad"), true); return; }
+      var list = loadVisits(), byId = {}, order = [];
+      list.forEach(function (x) { byId[x.id] = x; order.push(x.id); });
+      var n = 0;
+      incoming.forEach(function (x) {
+        if (!x || !x.id || ["pending", "active", "archived"].indexOf(x.status) < 0) return;
+        var have = byId[x.id];
+        if (!have || String(x.updated || "") >= String(have.updated || "")) { if (!have) order.push(x.id); byId[x.id] = x; n++; }
+      });
+      storeVisits(order.map(function (id) { return byId[id]; }));
+      renderSettings(); toast(t("restoreDone", { n: n }));
+    };
+    r.readAsText(file);
+  });
+
+  /* ---------------- Archive screen ---------------- */
+  function renderArchive() {
+    var q = norm($("arch-search").value).trim();
+    var all = byStatus(loadVisits(), "archived");
+    all.sort(function (a, b) { return String(b.archivedAt || b.visited || "").localeCompare(String(a.archivedAt || a.visited || "")); });
+    var items = all.filter(function (v) { return !q || norm(v.name).indexOf(q) >= 0 || norm(fullAddress(v)).indexOf(q) >= 0 || norm(v.note).indexOf(q) >= 0; });
+    var box = $("archive-list");
+    if (!items.length) { box.innerHTML = '<p class="empty">' + escapeHtml(all.length ? t("archNone") : t("archEmpty")) + "</p>"; return; }
+    box.innerHTML = items.map(function (v) {
+      return '<div class="arow"><div class="x"><div class="n">' + escapeHtml(v.name || t("noName")) + '</div><div class="a">' + escapeHtml(fullAddress(v)) + "</div>" +
+        '<div class="v">' + escapeHtml(t("visitedOn", { date: niceDate(v.visited) })) + "</div>" +
+        (v.note ? '<div class="note">' + escapeHtml(v.note) + "</div>" : "") +
+        '</div><button type="button" class="ghost restore" data-restore="' + escapeHtml(v.id) + '">' + escapeHtml(t("restore")) + "</button></div>";
+    }).join("");
+  }
+  $("arch-search").addEventListener("input", renderArchive);
+  $("archive-list").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-restore]"); if (!b) return;
+    var v = moveVisit(b.dataset.restore, "pending"); if (!v) return;
+    renderArchive(); toast(t("restored", { name: v.name }));
+  });
+
+  /* ---------------- theme / language / boot ---------------- */
+  function applyTheme() {
+    var light = settings.theme === "light";
+    document.body.classList.toggle("light", light);
+    var m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute("content", light ? "#355e3b" : "#000000");
+  }
+  function applyLanguage() {
+    document.documentElement.lang = settings.lang;
+    document.querySelectorAll("[data-i18n]").forEach(function (el) { el.textContent = t(el.getAttribute("data-i18n")); });
+    document.querySelectorAll("[data-i18n-ph]").forEach(function (el) { el.setAttribute("placeholder", t(el.getAttribute("data-i18n-ph"))); });
+    document.querySelectorAll("[data-i18n-aria]").forEach(function (el) { el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria"))); });
+    updateMuteUi(); renderEditing(); renderContactWarn(); renderLists();
+    if (currentView === "archive") renderArchive();
+  }
+
+  $("start-version").textContent = APP_VERSION;
+  applyTheme(); resetForm(); applyLanguage(); updateMuteUi();
+  window.addEventListener("online", function () { flushSheetQueue(); });
+  setTimeout(flushSheetQueue, 1600);
+
+  if ("serviceWorker" in navigator && location.protocol !== "file:" && !window.__rtNoSW) {
+    window.addEventListener("load", function () { navigator.serviceWorker.register("./sw.js").catch(function () {}); });
+  }
+  // test hooks (no secrets exposed beyond what's already on this device)
+  window.__rt = {
+    t: t, settings: settings, loadVisits: loadVisits, loadQueue: loadQueue, flushSheetQueue: flushSheetQueue, syncVisitToSheet: syncVisitToSheet,
+    buildSheetClient: buildSheetClient, buildRouteLinks: buildRouteLinks, backupJson: backupJson, voiceIntentUrl: voiceIntentUrl, voiceWebUrl: voiceWebUrl,
+    telUrl: telUrl, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit
+  };
+})();
