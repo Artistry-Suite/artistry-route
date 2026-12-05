@@ -1,7 +1,7 @@
 /* Artistry Route — plan site visits: client list, Pending / Active visits, map, Google Maps route */
 (function () {
   "use strict";
-  var APP_VERSION = "v1.3";
+  var APP_VERSION = "v1.4";
   var APP_NAME = "Route";                       // addedBy / updatedBy on every sheet write
   var SETTINGS_KEY = "route-settings";
   var SUITE_CONN_KEY = "artistry-suite-connection"; // shared with the other Artistry apps on this origin
@@ -19,6 +19,7 @@
   var UI = {
     en: {
       home: "Home", hub: "Hub", muteAria: "Mute sounds", unmuteAria: "Turn sounds on",
+      updateReady: "New version ready, tap to refresh",
       routePlanner: "Route Planner", archive: "Archive", settings: "Settings",
       client: "Client", clientName: "Name", clientPh: "e.g. John Smith",
       street: "Street", streetPh: "e.g. 123 Green Ave",
@@ -82,6 +83,7 @@
     },
     es: {
       home: "Inicio", hub: "Central", muteAria: "Silenciar sonidos", unmuteAria: "Activar sonidos",
+      updateReady: "Nueva versión lista, toque para actualizar",
       routePlanner: "Planificar Ruta", archive: "Archivo", settings: "Ajustes",
       client: "Cliente", clientName: "Nombre", clientPh: "ej. John Smith",
       street: "Calle", streetPh: "ej. 123 Green Ave",
@@ -892,18 +894,20 @@
   function sheetConfigured() { return !!(conn.url && conn.key); }
   function loadCache() { try { var c = JSON.parse(localStorage.getItem(CLIENTS_KEY) || "null"); return c && Array.isArray(c.clients) ? c : null; } catch (e) { return null; } }
   function saveCache(clients) { try { localStorage.setItem(CLIENTS_KEY, JSON.stringify({ saved: new Date().toISOString(), clients: clients })); } catch (e) {} }
+  var sheetInFlight = 0;
   function sheetCall(params) {
     var u;
     try { u = new URL(conn.url.trim()); } catch (e) { return Promise.reject(new Error("bad-url")); }
     Object.keys(params).forEach(function (k) { u.searchParams.set(k, params[k]); });
     u.searchParams.set("key", conn.key.trim());
+    sheetInFlight++;
     return fetch(u.toString(), { method: "GET", redirect: "follow", cache: "no-store" }).then(function (r) {
       if (!r.ok) throw new Error("http-" + r.status);
       return r.json();
     }).then(function (j) {
       if (!j || j.ok !== true) throw new Error(j && j.error === "unauthorized" ? "unauthorized" : (j && j.error) || "bad-response");
       return j;
-    });
+    }).then(function (j) { sheetInFlight = Math.max(0, sheetInFlight - 1); return j; }, function (err) { sheetInFlight = Math.max(0, sheetInFlight - 1); throw err; });
   }
   function fetchClients() {
     return sheetCall({ action: "list" }).then(function (j) { var list = Array.isArray(j.clients) ? j.clients : []; saveCache(list); pickList = list; return list; });
@@ -1210,6 +1214,8 @@
     document.querySelectorAll("[data-i18n]").forEach(function (el) { el.textContent = t(el.getAttribute("data-i18n")); });
     document.querySelectorAll("[data-i18n-ph]").forEach(function (el) { el.setAttribute("placeholder", t(el.getAttribute("data-i18n-ph"))); });
     document.querySelectorAll("[data-i18n-aria]").forEach(function (el) { el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria"))); });
+    var ub = document.getElementById("as-update-bar");
+    if (ub) { ub.textContent = t("updateReady"); ub.setAttribute("aria-label", t("updateReady")); }
     updateMuteUi(); renderEditing(); renderContactWarn(); renderLists();
     if (currentView === "archive") renderArchive();
   }
@@ -1220,13 +1226,64 @@
   setTimeout(flushSheetQueue, 1600);
   setTimeout(retryGeocodes, 2200);
 
+  function hasUnsavedWork() {
+    if (editingId || pickedClient) return true;
+    if (F.client.value.trim() || F.street.value.trim() || F.city.value.trim() || F.zip.value.trim() || F.phone.value.trim() || F.email.value.trim() || F.note.value.trim()) return true;
+    if (String(F.state.value || "").trim() && String(F.state.value).trim().toUpperCase() !== DEFAULT_STATE) return true;
+    if (dragging) return true;
+    if (menuEl && !menuEl.classList.contains("hidden")) return true;
+    var callSheet = $("call-sheet");
+    if (callSheet && !callSheet.classList.contains("hidden")) return true;
+    var pick = $("pick-panel");
+    if (pick && !pick.classList.contains("hidden")) return true;
+    if (sugBox && !sugBox.classList.contains("hidden")) return true;
+    if (sheetInFlight > 0) return true;
+    return false;
+  }
+  function showUpdateBar() {
+    if (document.getElementById("as-update-bar")) return;
+    var bar = document.createElement("button");
+    bar.id = "as-update-bar";
+    bar.type = "button";
+    bar.textContent = t("updateReady");
+    bar.setAttribute("aria-label", t("updateReady"));
+    bar.addEventListener("click", function () { window.location.reload(); });
+    document.body.appendChild(bar);
+    document.body.classList.add("has-update-bar");
+  }
   if ("serviceWorker" in navigator && location.protocol !== "file:" && !window.__rtNoSW) {
-    window.addEventListener("load", function () { navigator.serviceWorker.register("./sw.js").catch(function () {}); });
+    var hadController = !!navigator.serviceWorker.controller;
+    var reloading = false;
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      if (reloading) return;
+      if (!hadController) {
+        hadController = true; // first install — stay on this page
+        return;
+      }
+      if (hasUnsavedWork()) {
+        showUpdateBar();
+        return;
+      }
+      reloading = true;
+      window.location.reload();
+    });
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("./sw.js").then(function (reg) {
+        function checkForUpdate() {
+          try { reg.update(); } catch (e) {}
+        }
+        checkForUpdate();
+        document.addEventListener("visibilitychange", function () {
+          if (document.visibilityState === "visible") checkForUpdate();
+        });
+      }).catch(function () {});
+    });
   }
   // test hooks (no secrets exposed beyond what's already on this device)
   window.__rt = {
     t: t, settings: settings, loadVisits: loadVisits, loadQueue: loadQueue, flushSheetQueue: flushSheetQueue, syncVisitToSheet: syncVisitToSheet,
     buildSheetClient: buildSheetClient, buildRouteLinks: buildRouteLinks, backupJson: backupJson, voiceIntentUrl: voiceIntentUrl, voiceWebUrl: voiceWebUrl,
-    telUrl: telUrl, parsePhoton: parsePhoton, photonUrl: photonUrl, geoSteps: geoSteps, coordsFor: coordsFor, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit
+    telUrl: telUrl, parsePhoton: parsePhoton, photonUrl: photonUrl, geoSteps: geoSteps, coordsFor: coordsFor, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit,
+    hasUnsavedWork: hasUnsavedWork, showUpdateBar: showUpdateBar
   };
 })();

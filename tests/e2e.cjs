@@ -97,7 +97,7 @@ async function main() {
     const page = await ctx.newPage();
     page.on('pageerror', e => check('no page errors', false, e.message));
     page.on('dialog', d => d.accept());
-    await page.goto(BASE);
+    await page.goto(opts.base || BASE);
     return { ctx, page };
   }
   const shot = async (page, name, full) => { if (SHOTS) { await page.evaluate(() => document.getElementById('toast').classList.remove('show')); await sleep(300); await page.screenshot({ path: path.join(SHOTS, name), fullPage: !!full }); } };
@@ -124,7 +124,7 @@ async function main() {
   {
     const { ctx, page } = await newPage();
     await shot(page, '01-main-screen.png');
-    check('start screen logo is Routes and the version is v1.3', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.3');
+    check('start screen logo is Routes and the version is v1.4', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.4');
     const title = await page.title();
     check('document title is Routes', title === 'Routes');
 
@@ -682,6 +682,167 @@ async function main() {
     check('390px dark home: Hub does not overlap the wordmark', !dark.overlap && Math.abs(dark.hub.w - 44) < 1, JSON.stringify(dark));
     check('390px light home: Hub does not overlap the wordmark', !light.overlap && Math.abs(light.hub.w - 44) < 1 && /\blight\b/.test(light.theme), JSON.stringify(light));
     check('v1.3 preview screenshots were written', fs.existsSync(path.join(PREVIEW, 'home-dark.png')) && fs.existsSync(path.join(PREVIEW, 'home-light.png')) && fs.existsSync(path.join(PREVIEW, 'header-closeup-dark.png')));
+  }
+
+
+  /* ===== 6. v1.4: automatic updates ===== */
+  {
+    const TMP = fs.mkdtempSync(path.join(require('os').tmpdir(), 'route-au-'));
+    fs.cpSync(ROOT, TMP, { recursive: true, filter: src => src.indexOf(path.sep + '.git') < 0 });
+    const PORT2 = await new Promise((resolve, reject) => {
+      const net = require('net');
+      const s = net.createServer();
+      s.listen(0, '127.0.0.1', () => { const port = s.address().port; s.close(() => resolve(port)); });
+      s.on('error', reject);
+    });
+    const BASE2 = `http://127.0.0.1:${PORT2}/`;
+    const srv2 = spawn('python3', ['-m', 'http.server', String(PORT2), '--bind', '127.0.0.1'], { cwd: TMP, stdio: 'ignore' });
+    await sleep(700);
+    const probe = await fetch(BASE2).then(r => r.text()).catch(() => '');
+    if (!/id="hub-btn"/.test(probe) || !/Routes/.test(probe)) throw new Error('auto-update test server is not Routes at ' + BASE2);
+    try {
+    function bumpTmp(ver, cache) {
+      const appP = path.join(TMP, 'app.js'), swP = path.join(TMP, 'sw.js');
+      fs.writeFileSync(appP, fs.readFileSync(appP, 'utf8').replace(/var APP_VERSION = "[^"]+";/, 'var APP_VERSION = "' + ver + '";'));
+      fs.writeFileSync(swP, fs.readFileSync(swP, 'utf8').replace(/const CACHE = "[^"]+";/, 'const CACHE = "' + cache + '";'));
+    }
+    async function waitController(page, ms) {
+      await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: ms || 10000 });
+    }
+    async function triggerUpdate(page) {
+      await page.evaluate(async () => {
+        const r = await navigator.serviceWorker.getRegistration();
+        if (r) await r.update();
+      });
+    }
+
+    // --- first install does not reload ---
+    {
+      const { ctx, page } = await newPage({ sw: true, base: BASE2 });
+      await waitController(page, 12000).catch(() => {});
+      await sleep(2000);
+      const hasCtrl = await page.evaluate(() => !!(navigator.serviceWorker && navigator.serviceWorker.controller));
+      const navType = await page.evaluate(() => {
+        const n = performance.getEntriesByType('navigation')[0];
+        return n ? n.type : '';
+      });
+      check('first install does not reload (navigation type stays "navigate")', hasCtrl && navType === 'navigate', 'type=' + navType + ' controller=' + hasCtrl);
+      check('no update bar on a first install', !(await page.$('#as-update-bar')));
+      await ctx.close();
+    }
+
+    // --- idle page: version bump auto-applies without a manual second open ---
+    {
+      const { ctx, page } = await newPage({ sw: true, base: BASE2 });
+      await waitController(page, 12000);
+      await sleep(400);
+      const before = (await page.textContent('#start-version') || '').trim();
+      check('preview starts at v1.4 before the test bump', before === 'v1.4');
+      let loads = 0;
+      page.on('load', () => { loads++; });
+      bumpTmp('v1.4-next', 'artistry-route-v1-4-next');
+      await triggerUpdate(page);
+      try {
+        await page.waitForFunction(() => {
+          const el = document.getElementById('start-version');
+          return el && el.textContent.trim() === 'v1.4-next';
+        }, null, { timeout: 20000 });
+      } catch (e) {}
+      const after = (await page.textContent('#start-version').catch(() => '') || '').trim();
+      check('idle page auto-reloads to the new version without a manual reopen', after === 'v1.4-next' && loads >= 1, 'version=' + after + ' loads=' + loads);
+      await sleep(2500);
+      const more = loads;
+      await sleep(2000);
+      check('auto-reload does not loop', loads === more, 'loads grew from ' + more + ' to ' + loads);
+      await ctx.close();
+    }
+
+    // --- unsaved input: show the bar instead of reloading ---
+    {
+      // Restore a known starting version so this context installs the bumped worker as "new"
+      // Files on disk are currently v1.4-next from the previous test. Start this context on v1.4-next,
+      // then bump again to v1.4-bar so controllerchange fires with unsaved work.
+      const { ctx, page } = await newPage({ sw: true, base: BASE2 });
+      await waitController(page, 12000);
+      await go(page, 'go-planner');
+      await page.fill('#client', 'Maria Test');
+      check('form is treated as unsaved work', await page.evaluate(() => window.__rt.hasUnsavedWork()));
+      let loads = 0;
+      page.on('load', () => { loads++; });
+      bumpTmp('v1.4-bar', 'artistry-route-v1-4-bar');
+      await triggerUpdate(page);
+      const barAppeared = await page.waitForSelector('#as-update-bar', { timeout: 20000 }).then(() => true).catch(() => false);
+      const stillName = await page.inputValue('#client');
+      const bar = barAppeared ? await page.$('#as-update-bar') : null;
+      const barText = bar ? (await page.textContent('#as-update-bar')) : '';
+      check('unsaved input keeps the page and shows the refresh bar', loads === 0 && stillName === 'Maria Test' && !!bar && /New version ready, tap to refresh/.test(barText), 'loads=' + loads + ' name=' + stillName + ' bar=' + barText);
+      if (bar) {
+        await Promise.all([
+          page.waitForFunction(() => (document.getElementById('start-version') || {}).textContent && document.getElementById('start-version').textContent.trim() === 'v1.4-bar', null, { timeout: 15000 }),
+          page.click('#as-update-bar')
+        ]).catch(() => {});
+        const v = (await page.textContent('#start-version').catch(() => '') || '').trim();
+        check('tapping the refresh bar reloads to the new version', v === 'v1.4-bar', 'version=' + v);
+      } else {
+        check('tapping the refresh bar reloads to the new version', false, 'bar missing');
+      }
+      await ctx.close();
+    }
+
+    // --- offline navigation still loads ---
+    {
+      bumpTmp('v1.4', 'artistry-route-v1-4'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
+      // Use a fresh cache name already on disk? The TMP app.js may be v1.4-bar. That's fine: install that SW, then go offline and reload.
+      const { ctx, page } = await newPage({ sw: true, base: BASE2, init: connInit });
+      await waitController(page, 12000);
+      await page.reload(); await sleep(800);
+      await ctx.setOffline(true);
+      await page.reload(); await sleep(800);
+      const offlineStart = await page.isVisible('#go-planner');
+      check('offline navigation still loads the app shell', offlineStart);
+      if (offlineStart) {
+        await go(page, 'go-planner');
+        check('offline, the Route Planner still opens', await page.isVisible('#client'));
+      } else {
+        check('offline, the Route Planner still opens', false);
+      }
+      await ctx.setOffline(false);
+      await ctx.close();
+    }
+
+    } finally {
+      try { srv2.kill(); } catch (e) {}
+      try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
+    }
+  }
+
+  /* ===== v1.4 preview shots: refresh bar, light and dark, 390x844 ===== */
+  {
+    const PREVIEW = process.env.PREVIEW_V14 || '/workspace/artistry-route-preview/v1.4';
+    fs.mkdirSync(PREVIEW, { recursive: true });
+    async function shotBar(theme, lang, name) {
+      const { ctx, page } = await newPage({
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        init: { fn: ([th, lg]) => localStorage.setItem('route-settings', JSON.stringify({ lang: lg, theme: th })), arg: [theme, lang] }
+      });
+      await page.waitForSelector('#go-planner', { state: 'visible' });
+      await go(page, 'go-planner');
+      await page.fill('#client', 'Maria Test');
+      await page.evaluate(() => window.__rt.showUpdateBar());
+      await sleep(400);
+      const visible = await page.isVisible('#as-update-bar');
+      const text = visible ? (await page.textContent('#as-update-bar')) : '';
+      await page.screenshot({ path: path.join(PREVIEW, name) });
+      await ctx.close();
+      return { visible, text, theme };
+    }
+    const dark = await shotBar('dark', 'en', 'refresh-bar-dark.png');
+    const light = await shotBar('light', 'en', 'refresh-bar-light.png');
+    const es = await shotBar('dark', 'es', 'refresh-bar-es.png');
+    check('v1.4 dark refresh-bar screenshot', dark.visible && /New version ready, tap to refresh/.test(dark.text), JSON.stringify(dark));
+    check('v1.4 light refresh-bar screenshot', light.visible && /New version ready, tap to refresh/.test(light.text), JSON.stringify(light));
+    check('v1.4 Spanish refresh-bar screenshot', es.visible && /Nueva versión lista, toque para actualizar/.test(es.text), JSON.stringify(es));
   }
 
   await browser.close(); server.kill();

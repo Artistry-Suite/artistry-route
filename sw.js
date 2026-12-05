@@ -1,4 +1,4 @@
-const CACHE = "artistry-route-v1-3";
+const CACHE = "artistry-route-v1-4";
 const ASSETS = [
   "./", "./index.html", "./style.css", "./app.js", "./manifest.webmanifest", "./favicon.ico",
   "./icons/favicon-32.png", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-192-maskable.png", "./icons/icon-512-maskable.png", "./icons/apple-touch-icon.png",
@@ -17,10 +17,35 @@ self.addEventListener("activate", function (event) {
   }).then(function () { return self.clients.claim(); }));
 });
 // App shell only. Map tiles, geocoding and the Apps Script are other origins and always go to the network.
+// Do not intercept sw.js (so update() can always see a new worker) or another app's folder.
+function isNavigationOrHtml(request, pathname) {
+  if (request.mode === "navigate") return true;
+  if (request.destination === "document") return true;
+  if (pathname === "/" || pathname === "/index.html" || /\/index\.html$/.test(pathname)) return true;
+  var accept = request.headers.get("Accept") || request.headers.get("accept") || "";
+  return accept.indexOf("text/html") !== -1;
+}
 self.addEventListener("fetch", function (event) {
   if (event.request.method !== "GET") return;
   var url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+  if (/\/sw\.js$/i.test(url.pathname)) return;
+  if (isNavigationOrHtml(event.request, url.pathname)) {
+    event.respondWith(fetch(event.request).then(function (res) {
+      if (res && res.status === 200 && res.type === "basic") {
+        var copy = res.clone();
+        caches.open(CACHE).then(function (cache) { cache.put(event.request, copy); });
+      }
+      return res;
+    }).catch(function () {
+      return caches.open(CACHE).then(function (cache) {
+        return cache.match(event.request, { ignoreSearch: true }).then(function (cached) {
+          return cached || cache.match("./index.html") || cache.match("./");
+        });
+      });
+    }));
+    return;
+  }
   event.respondWith(caches.open(CACHE).then(function (cache) {
     return cache.match(event.request, { ignoreSearch: true }).then(function (cached) {
       var fetched = fetch(event.request).then(function (res) {

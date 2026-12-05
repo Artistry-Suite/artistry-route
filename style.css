@@ -580,3 +580,36 @@ body.light .vrow .rbtn.call { color: var(--accent); }
 .sugg-item .sn { font-weight: 700; font-size: 15px; }
 .sugg-item .sa { font-size: 13px; color: var(--muted-text); margin-top: 1px; }
 .sugg-attr { margin: 0; padding: 6px 14px; font-size: 11px; color: var(--muted-text); }
+
+/* Auto-update: "New version ready, tap to refresh" */
+#as-update-bar {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 250;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 14px 18px;
+  border-radius: 12px;
+  border: 1.5px solid #b8893a;
+  background: #e8c37a;
+  color: #1b241e;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 8px 26px rgba(0,0,0,.4);
+}
+body.light #as-update-bar {
+  background: #e8c37a;
+  color: #1b241e;
+  border-color: #9a6b12;
+}
+body.has-update-bar {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
