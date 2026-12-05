@@ -65,7 +65,7 @@ async function main() {
   }
   async function newPage(opts = {}) {
     const ctx = await browser.newContext({
-      viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, acceptDownloads: true,
+      viewport: opts.viewport || { width: 412, height: 915 }, deviceScaleFactor: opts.deviceScaleFactor || 2, isMobile: true, hasTouch: true, acceptDownloads: true,
       userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
       serviceWorkers: opts.sw ? 'allow' : 'block'
     });
@@ -124,10 +124,38 @@ async function main() {
   {
     const { ctx, page } = await newPage();
     await shot(page, '01-main-screen.png');
-    check('start screen logo is Routes and the version is v1.2', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.2');
+    check('start screen logo is Routes and the version is v1.3', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.3');
     const title = await page.title();
     check('document title is Routes', title === 'Routes');
+
+    check('Hub button is visible on the start/home screen', await page.isVisible('#hub-btn'));
+    check('Hub button aria-label is Hub in English', (await page.getAttribute('#hub-btn', 'aria-label')) === 'Hub');
+    const boxes = await page.evaluate(() => {
+      const hub = document.getElementById('hub-btn').getBoundingClientRect();
+      const logo = document.getElementById('start-logo').getBoundingClientRect();
+      const overlap = !(hub.right <= logo.left || hub.left >= logo.right || hub.bottom <= logo.top || hub.top >= logo.bottom);
+      return { hub: { x: hub.x, y: hub.y, w: hub.width, h: hub.height }, logoLeft: logo.left, overlap };
+    });
+    check('Hub button is 44px and does not overlap the wordmark', Math.abs(boxes.hub.w - 44) < 1 && Math.abs(boxes.hub.h - 44) < 1 && !boxes.overlap && boxes.hub.x <= 8.5, JSON.stringify(boxes));
+    await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('route-settings') || '{}'); s.lang = 'es'; localStorage.setItem('route-settings', JSON.stringify(s)); });
+    await page.reload(); await sleep(400);
+    check('Hub button aria-label is Central in Spanish', (await page.getAttribute('#hub-btn', 'aria-label')) === 'Central');
+    await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('route-settings') || '{}'); s.lang = 'en'; localStorage.setItem('route-settings', JSON.stringify(s)); });
+    await page.reload(); await sleep(400);
+    check('Hub stays on start after language reload (still visible)', await page.isVisible('#hub-btn'));
     const n0 = sheetLog.length;
+    await go(page, 'go-planner');
+    check('Hub button is hidden after leaving the start screen', await page.evaluate(() => { const s = document.getElementById('start'); return s.classList.contains('fade-out') && s.getAttribute('aria-hidden') === 'true'; }));
+    check('in-app Home button is still on the app header', await page.isVisible('#home-btn') && (await page.getAttribute('#home-btn', 'aria-label')) === 'Home');
+    const homeNav = await page.evaluate(async () => {
+      const urls = [];
+      Location.prototype.assign = function (url) { urls.push(String(url)); };
+      document.getElementById('home-btn').click();
+      await new Promise(r => setTimeout(r, 200));
+      const start = document.getElementById('start');
+      return { urls, hubVisible: await (async () => { const r = document.getElementById('hub-btn').getBoundingClientRect(); return r.width > 0 && start.style.visibility !== 'hidden' && !start.classList.contains('fade-out'); })() };
+    });
+    check('in-app Home returns to start and does not open the launcher', homeNav.urls.length === 0 && homeNav.hubVisible, JSON.stringify(homeNav));
     await go(page, 'go-planner');
     await page.click('#pick-btn'); await sleep(200);
     const msg = await page.textContent('#pick-status');
@@ -137,6 +165,15 @@ async function main() {
     await page.click('#add-btn'); await sleep(300);
     const visits = JSON.parse(await ls(page, 'route-visits'));
     check('not configured: typed client is added to Pending, no sheet calls', visits.length === 1 && visits[0].status === 'pending' && sheetLog.length === n0 && (await syncText(page)) === '');
+    await home(page);
+    await page.route('https://artistry-suite.github.io/**', route => route.fulfill({
+      status: 200, contentType: 'text/html', body: '<!doctype html><title>Artistry Suite</title>'
+    }));
+    await Promise.all([
+      page.waitForURL('https://artistry-suite.github.io/**', { timeout: 4000 }),
+      page.click('#hub-btn')
+    ]);
+    check('Hub click calls location.assign with the launcher URL', page.url() === 'https://artistry-suite.github.io/' || page.url() === 'https://artistry-suite.github.io', page.url());
     await ctx.close();
   }
 
@@ -613,6 +650,38 @@ async function main() {
     const man = await (await fetch(BASE + 'manifest.webmanifest')).json();
     check('manifest is installable (name Routes, icons 192/512 any+maskable, standalone)', man.name === 'Routes' && man.short_name === 'Routes' && man.display === 'standalone' && man.icons.length === 4);
     await c2.close();
+  }
+
+
+  /* ===== v1.3 preview shots: 390x844 home, light/dark, header close-up ===== */
+  {
+    const PREVIEW = process.env.PREVIEW || '/workspace/artistry-route-preview/v1.3';
+    fs.mkdirSync(PREVIEW, { recursive: true });
+    async function previewHome(theme) {
+      const { ctx, page } = await newPage({
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        init: { fn: (t) => localStorage.setItem('route-settings', JSON.stringify({ lang: 'en', theme: t })), arg: theme }
+      });
+      await page.waitForSelector('#hub-btn', { state: 'visible' });
+      await sleep(400);
+      const layout = await page.evaluate(() => {
+        const hub = document.getElementById('hub-btn').getBoundingClientRect();
+        const logo = document.getElementById('start-logo').getBoundingClientRect();
+        const overlap = !(hub.right <= logo.left || hub.left >= logo.right || hub.bottom <= logo.top || hub.top >= logo.bottom);
+        return { overlap, hub: { x: hub.x, y: hub.y, w: hub.width, h: hub.height }, logoLeft: logo.left, theme: document.body.className };
+      });
+      const clip = { x: 0, y: 0, width: 390, height: 180 };
+      await page.screenshot({ path: path.join(PREVIEW, 'home-' + theme + '.png') });
+      await page.screenshot({ path: path.join(PREVIEW, 'header-closeup-' + theme + '.png'), clip });
+      await ctx.close();
+      return layout;
+    }
+    const dark = await previewHome('dark');
+    const light = await previewHome('light');
+    check('390px dark home: Hub does not overlap the wordmark', !dark.overlap && Math.abs(dark.hub.w - 44) < 1, JSON.stringify(dark));
+    check('390px light home: Hub does not overlap the wordmark', !light.overlap && Math.abs(light.hub.w - 44) < 1 && /\blight\b/.test(light.theme), JSON.stringify(light));
+    check('v1.3 preview screenshots were written', fs.existsSync(path.join(PREVIEW, 'home-dark.png')) && fs.existsSync(path.join(PREVIEW, 'home-light.png')) && fs.existsSync(path.join(PREVIEW, 'header-closeup-dark.png')));
   }
 
   await browser.close(); server.kill();

@@ -1,7 +1,7 @@
 /* Artistry Route — plan site visits: client list, Pending / Active visits, map, Google Maps route */
 (function () {
   "use strict";
-  var APP_VERSION = "v1.2";
+  var APP_VERSION = "v1.3";
   var APP_NAME = "Route";                       // addedBy / updatedBy on every sheet write
   var SETTINGS_KEY = "route-settings";
   var SUITE_CONN_KEY = "artistry-suite-connection"; // shared with the other Artistry apps on this origin
@@ -18,7 +18,7 @@
   /* ---------------- UI text ---------------- */
   var UI = {
     en: {
-      home: "Home", muteAria: "Mute sounds", unmuteAria: "Turn sounds on",
+      home: "Home", hub: "Hub", muteAria: "Mute sounds", unmuteAria: "Turn sounds on",
       routePlanner: "Route Planner", archive: "Archive", settings: "Settings",
       client: "Client", clientName: "Name", clientPh: "e.g. John Smith",
       street: "Street", streetPh: "e.g. 123 Green Ave",
@@ -81,7 +81,7 @@
       testBadKey: "The URL answered but rejected the key. Check the key.", testFail: "Couldn't connect. Check the URL, your internet, and that the script is deployed for Anyone."
     },
     es: {
-      home: "Inicio", muteAria: "Silenciar sonidos", unmuteAria: "Activar sonidos",
+      home: "Inicio", hub: "Central", muteAria: "Silenciar sonidos", unmuteAria: "Activar sonidos",
       routePlanner: "Planificar Ruta", archive: "Archivo", settings: "Ajustes",
       client: "Cliente", clientName: "Nombre", clientPh: "ej. John Smith",
       street: "Calle", streetPh: "ej. 123 Green Ave",
@@ -283,6 +283,9 @@
     appEl.setAttribute("aria-hidden", "true"); currentView = null;
     if (!fromPop) { try { history.pushState({ view: "start" }, ""); } catch (e) {} }
   }
+  $("hub-btn").addEventListener("click", function () {
+    setTimeout(function () { location.assign("https://artistry-suite.github.io/"); }, 80);
+  });
   $("go-planner").addEventListener("click", function () { enterFromStart("planner"); });
   $("go-archive").addEventListener("click", function () { enterFromStart("archive"); });
   $("go-settings").addEventListener("click", function () { enterFromStart("settings"); });
