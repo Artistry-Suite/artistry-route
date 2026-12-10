@@ -1,7 +1,7 @@
 /* Artistry Route — plan site visits: client list, Pending / Active visits, map, Google Maps route */
 (function () {
   "use strict";
-  var APP_VERSION = "v1.4";
+  var APP_VERSION = "v1.5";
   var APP_NAME = "Route";                       // addedBy / updatedBy on every sheet write
   var SETTINGS_KEY = "route-settings";
   var SUITE_CONN_KEY = "artistry-suite-connection"; // shared with the other Artistry apps on this origin
@@ -42,7 +42,7 @@
       pendingEmpty: "No pending visits. Add one above.", activeEmpty: "Drag visits here by the ⠿ handle",
       pendingHint: "Drag a visit by its ⠿ handle into Active Visits.",
       activeHint: "The order here is the stop order. Press and hold a visit to archive it.",
-      dragAria: "Drag to move", moreAria: "More options", callAria: "Call {name}",
+      dragAria: "Drag to move", moreAria: "More options", callAria: "Call {name}", textAria: "Text {name}",
       openEdit: "Open / Edit", del: "Delete", toActive: "Move to Active", toPending: "Move to Pending", archiveIt: "Archive",
       confirmDelete: "Delete the visit for {name}? The client stays in the client list.", deleted: "Visit deleted",
       archived: "Archived · visited {date}", restored: "Back in Pending Visits: {name}",
@@ -58,6 +58,7 @@
       routeSkipped: "{n} active visit(s) without an address were left out.",
       callTitle: "Call button", callD: "What happens when you tap the phone button on a visit.",
       callAsk: "Ask each time", callPhone: "Phone", callVoice: "Google Voice", callWho: "Call {name}", noPhone: "No phone number for this client.",
+      textWho: "Text {name}", textMessages: "Messages",
       archiveD: "Visits you archived, newest first. Restore sends a visit back to Pending Visits.",
       archSearchPh: "Search archived visits", archEmpty: "Nothing archived yet. Press and hold an Active visit to archive it.",
       archNone: "No archived visits match.", visitedOn: "Visited {date}", restore: "Restore",
@@ -106,7 +107,7 @@
       pendingEmpty: "No hay visitas pendientes. Agregue una arriba.", activeEmpty: "Arrastre visitas aquí con el asa ⠿",
       pendingHint: "Arrastre una visita con el asa ⠿ a Visitas Activas.",
       activeHint: "El orden aquí es el orden de las paradas. Mantenga presionada una visita para archivarla.",
-      dragAria: "Arrastrar para mover", moreAria: "Más opciones", callAria: "Llamar a {name}",
+      dragAria: "Arrastrar para mover", moreAria: "Más opciones", callAria: "Llamar a {name}", textAria: "Enviar mensaje a {name}",
       openEdit: "Abrir / Editar", del: "Borrar", toActive: "Mover a Activas", toPending: "Mover a Pendientes", archiveIt: "Archivar",
       confirmDelete: "¿Borrar la visita de {name}? El cliente sigue en la lista de clientes.", deleted: "Visita borrada",
       archived: "Archivada · visitada {date}", restored: "De vuelta en Pendientes: {name}",
@@ -122,6 +123,7 @@
       routeSkipped: "Se omitieron {n} visita(s) activa(s) sin dirección.",
       callTitle: "Botón de llamada", callD: "Qué pasa al tocar el botón de teléfono en una visita.",
       callAsk: "Preguntar cada vez", callPhone: "Teléfono", callVoice: "Google Voice", callWho: "Llamar a {name}", noPhone: "Este cliente no tiene teléfono.",
+      textWho: "Enviar mensaje a {name}", textMessages: "Mensajes",
       archiveD: "Visitas archivadas, las más recientes primero. Restaurar devuelve la visita a Pendientes.",
       archSearchPh: "Buscar visitas archivadas", archEmpty: "Nada archivado todavía. Mantenga presionada una visita activa para archivarla.",
       archNone: "Ninguna visita archivada coincide.", visitedOn: "Visitada {date}", restore: "Restaurar",
@@ -260,7 +262,7 @@
   var started = false, currentView = null;
   function showView(name, push) {
     for (var v in views) views[v].classList.toggle("hidden", v !== name);
-    currentView = name; closeMenu(); closeCall();
+    currentView = name; closeMenu(); closeSheets();
     if (name === "archive") renderArchive();
     if (name === "settings") renderSettings();
     if (name === "planner") { renderLists(); setTimeout(ensureMap, 30); }
@@ -278,7 +280,7 @@
     setTimeout(function () { if (startEl.classList.contains("fade-out")) startEl.style.visibility = "hidden"; }, first ? 1500 : 500);
   }
   function goHome(fromPop) {
-    closeMenu(); closeCall();
+    closeMenu(); closeSheets();
     startEl.style.visibility = ""; startEl.classList.add("quick"); startEl.removeAttribute("aria-hidden");
     void startEl.offsetWidth;
     startEl.classList.remove("fade-out"); document.body.classList.add("on-start");
@@ -413,6 +415,7 @@
     handle: '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="9" cy="5.5" r="1.7"/><circle cx="15" cy="5.5" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18.5" r="1.7"/><circle cx="15" cy="18.5" r="1.7"/></g></svg>',
     more: '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></g></svg>',
     call: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2z"/></svg>',
+    text: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>',
     edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>',
     del: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>',
     down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 4h2v12l5.5-5.5 1.42 1.42L12 19.84l-7.92-7.92L5.5 10.5 11 16z"/></svg>',
@@ -441,7 +444,8 @@
     return '<div class="vrow" data-id="' + escapeHtml(v.id) + '">' +
       (active ? '<span class="num">' + n + "</span>" : "") +
       '<div class="txt"><div class="line"><b>' + escapeHtml(v.name || t("noName")) + "</b>" + (addr ? ' <span class="addr">· ' + escapeHtml(addr) + "</span>" : "") + "</div>" + sub + "</div>" +
-      (active && phoneDigits(v.phone) ? '<button type="button" class="rbtn call" data-call="' + escapeHtml(v.id) + '" data-sound="none" aria-label="' + escapeHtml(t("callAria", { name: v.name })) + '">' + ICON.call + "</button>" : "") +
+      (active && phoneDigits(v.phone) ? '<button type="button" class="rbtn call" data-call="' + escapeHtml(v.id) + '" data-sound="none" aria-label="' + escapeHtml(t("callAria", { name: v.name })) + '">' + ICON.call + "</button>" +
+        '<button type="button" class="rbtn sms" data-sms="' + escapeHtml(v.id) + '" data-sound="none" aria-label="' + escapeHtml(t("textAria", { name: v.name })) + '">' + ICON.text + "</button>" : "") +
       '<button type="button" class="rbtn more" data-menu="' + escapeHtml(v.id) + '" aria-label="' + escapeHtml(t("moreAria")) + '">' + ICON.more + "</button>" +
       '<span class="handle" role="button" aria-label="' + escapeHtml(t("dragAria")) + '">' + ICON.handle + "</span>" +
       "</div>";
@@ -573,6 +577,8 @@
     if (m) { if (!menuEl.classList.contains("hidden") && menuEl._for === m) { closeMenu(); return; } rowMenu(m.dataset.menu, m); menuEl._for = m; return; }
     var c = e.target.closest("[data-call]");
     if (c) { startCall(c.dataset.call); return; }
+    var sm = e.target.closest("[data-sms]");
+    if (sm) { startText(sm.dataset.sms); return; }
   });
 
   /* ---------------- long-press on an Active row -> Archive (drag only starts from the handle) ---------------- */
@@ -611,19 +617,29 @@
     return d ? "+" + d : "";
   }
   function telUrl(p) { return "tel:" + e164(p); }
+  function smsUrl(p) { return "sms:" + e164(p); }
   function voiceWebUrl(p) { return "https://voice.google.com/calls?a=nc," + encodeURIComponent(e164(p)); }
+  // Best-effort Voice web fallback for texts. Google documents calls?a=nc,+number for calls,
+  // but not an equivalent for a new message. itemId=t.+number opens an existing thread if
+  // there is one; otherwise Voice usually just opens the Messages inbox.
+  function voiceSmsWebUrl(p) { return "https://voice.google.com/messages?itemId=t." + encodeURIComponent(e164(p)); }
   // Android Chrome intent: hand tel:+1XXXXXXXXXX to the Google Voice app only; if Voice can't take it,
   // Chrome opens the fallback (Google Voice on the web with the number ready).
   function voiceIntentUrl(p) {
     return "intent:" + e164(p) + "#Intent;scheme=tel;package=" + VOICE_PKG + ";S.browser_fallback_url=" + encodeURIComponent(voiceWebUrl(p)) + ";end";
   }
+  function voiceSmsIntentUrl(p) {
+    return "intent:" + e164(p) + "#Intent;scheme=smsto;package=" + VOICE_PKG + ";S.browser_fallback_url=" + encodeURIComponent(voiceSmsWebUrl(p)) + ";end";
+  }
   function isAndroid() { return /Android/i.test(navigator.userAgent || ""); }
   function voiceUrl(p) { return isAndroid() ? voiceIntentUrl(p) : voiceWebUrl(p); }
-  var callSheet = $("call-sheet"), backdrop = $("sheet-backdrop");
+  function voiceSmsUrl(p) { return isAndroid() ? voiceSmsIntentUrl(p) : voiceSmsWebUrl(p); }
+  var callSheet = $("call-sheet"), smsSheet = $("sms-sheet"), backdrop = $("sheet-backdrop");
   function startCall(id) {
     var v = getVisit(id); if (!v) return;
     if (!phoneDigits(v.phone)) { toast(t("noPhone"), true); return; }
     playSound("click");
+    closeSheets();
     if (settings.callMethod === "phone") { location.href = telUrl(v.phone); return; }
     if (settings.callMethod === "voice") { location.href = voiceUrl(v.phone); return; }
     $("call-title").textContent = t("callWho", { name: v.name || t("noName") });
@@ -632,10 +648,26 @@
     $("call-voice").setAttribute("href", voiceUrl(v.phone));
     callSheet.classList.remove("hidden"); backdrop.classList.remove("hidden");
   }
-  function closeCall() { callSheet.classList.add("hidden"); backdrop.classList.add("hidden"); }
+  function startText(id) {
+    var v = getVisit(id); if (!v) return;
+    if (!phoneDigits(v.phone)) { toast(t("noPhone"), true); return; }
+    playSound("click");
+    closeSheets();
+    // Always ask Messages vs Google Voice — no remembered default.
+    $("sms-title").textContent = t("textWho", { name: v.name || t("noName") });
+    $("sms-number").textContent = v.phone;
+    $("sms-messages").setAttribute("href", smsUrl(v.phone));
+    $("sms-voice").setAttribute("href", voiceSmsUrl(v.phone));
+    smsSheet.classList.remove("hidden"); backdrop.classList.remove("hidden");
+  }
+  function closeCall() { callSheet.classList.add("hidden"); if (!smsSheet || smsSheet.classList.contains("hidden")) backdrop.classList.add("hidden"); }
+  function closeSms() { smsSheet.classList.add("hidden"); if (!callSheet || callSheet.classList.contains("hidden")) backdrop.classList.add("hidden"); }
+  function closeSheets() { callSheet.classList.add("hidden"); smsSheet.classList.add("hidden"); backdrop.classList.add("hidden"); }
   $("call-cancel").addEventListener("click", closeCall);
-  backdrop.addEventListener("click", closeCall);
+  $("sms-cancel").addEventListener("click", closeSms);
+  backdrop.addEventListener("click", closeSheets);
   ["call-phone", "call-voice"].forEach(function (id) { $(id).addEventListener("click", function () { setTimeout(closeCall, 300); }); });
+  ["sms-messages", "sms-voice"].forEach(function (id) { $(id).addEventListener("click", function () { setTimeout(closeSms, 300); }); });
 
   /* ---------------- geocoding ----------------
      Pins use, in order: coordinates saved with the visit from an address suggestion, then the per-address cache.
@@ -1234,6 +1266,8 @@
     if (menuEl && !menuEl.classList.contains("hidden")) return true;
     var callSheet = $("call-sheet");
     if (callSheet && !callSheet.classList.contains("hidden")) return true;
+    var smsSheetEl = $("sms-sheet");
+    if (smsSheetEl && !smsSheetEl.classList.contains("hidden")) return true;
     var pick = $("pick-panel");
     if (pick && !pick.classList.contains("hidden")) return true;
     if (sugBox && !sugBox.classList.contains("hidden")) return true;
@@ -1283,7 +1317,7 @@
   window.__rt = {
     t: t, settings: settings, loadVisits: loadVisits, loadQueue: loadQueue, flushSheetQueue: flushSheetQueue, syncVisitToSheet: syncVisitToSheet,
     buildSheetClient: buildSheetClient, buildRouteLinks: buildRouteLinks, backupJson: backupJson, voiceIntentUrl: voiceIntentUrl, voiceWebUrl: voiceWebUrl,
-    telUrl: telUrl, parsePhoton: parsePhoton, photonUrl: photonUrl, geoSteps: geoSteps, coordsFor: coordsFor, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit,
+    telUrl: telUrl, smsUrl: smsUrl, voiceSmsIntentUrl: voiceSmsIntentUrl, voiceSmsWebUrl: voiceSmsWebUrl, voiceSmsUrl: voiceSmsUrl, parsePhoton: parsePhoton, photonUrl: photonUrl, geoSteps: geoSteps, coordsFor: coordsFor, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit,
     hasUnsavedWork: hasUnsavedWork, showUpdateBar: showUpdateBar
   };
 })();

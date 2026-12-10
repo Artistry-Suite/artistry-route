@@ -124,7 +124,7 @@ async function main() {
   {
     const { ctx, page } = await newPage();
     await shot(page, '01-main-screen.png');
-    check('start screen logo is Routes and the version is v1.4', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.4');
+    check('start screen logo is Routes and the version is v1.5', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.5');
     const title = await page.title();
     check('document title is Routes', title === 'Routes');
 
@@ -413,6 +413,39 @@ async function main() {
   await shot(page, '05-call-chooser.png');
   await page.click('#call-cancel'); await sleep(200);
 
+  const smsBtn = page.locator('#active-list [data-sms]').first();
+  check('text button appears next to the call button when the visit has a phone', await smsBtn.isVisible());
+  await smsBtn.scrollIntoViewIfNeeded(); await smsBtn.click(); await sleep(300);
+  const smsHref = await page.getAttribute('#sms-messages', 'href'), smsVoiceHref = await page.getAttribute('#sms-voice', 'href');
+  check('text button shows a chooser with Messages and Google Voice', await page.isVisible('#sms-sheet') && /Messages/.test(await page.textContent('#sms-messages')), `${smsHref} | ${smsVoiceHref}`);
+  check('Messages uses sms:+1… and Google Voice uses an Android smsto intent with web fallback',
+    /^sms:\+1\d{10}$/.test(smsHref) && /^intent:\+1\d{10}#Intent;scheme=smsto;package=com\.google\.android\.apps\.googlevoice;S\.browser_fallback_url=https%3A%2F%2Fvoice\.google\.com%2Fmessages%3FitemId%3Dt\.%252B1\d{10};end$/.test(smsVoiceHref), `${smsHref} | ${smsVoiceHref}`);
+  const phoneFlags = await page.evaluate(() => {
+    const visits = JSON.parse(localStorage.getItem('route-visits') || '[]');
+    return Array.from(document.querySelectorAll('#active-list .vrow')).map(row => {
+      const v = visits.find(x => x.id === row.getAttribute('data-id'));
+      const hasPhone = !!(v && String(v.phone || '').replace(/\D/g, ''));
+      return { hasPhone, call: !!row.querySelector('[data-call]'), sms: !!row.querySelector('[data-sms]') };
+    });
+  });
+  if (!phoneFlags.some(r => !r.hasPhone)) {
+    await page.click('#sms-cancel').catch(() => {});
+    await fill(page, { name: 'No Phone Nora', street: '9 Quiet Ln', city: 'Jupiter', zip: '33458', phone: '', note: '' });
+    await page.click('#add-btn'); await sleep(300);
+    await page.click('#pending-list .vrow:has-text("No Phone Nora") >> [data-menu]'); await page.click('#menu button:has-text("Move to Active")'); await sleep(300);
+  }
+  const flags2 = await page.evaluate(() => {
+    const visits = JSON.parse(localStorage.getItem('route-visits') || '[]');
+    return Array.from(document.querySelectorAll('#active-list .vrow')).map(row => {
+      const v = visits.find(x => x.id === row.getAttribute('data-id'));
+      const hasPhone = !!(v && String(v.phone || '').replace(/\D/g, ''));
+      return { hasPhone, call: !!row.querySelector('[data-call]'), sms: !!row.querySelector('[data-sms]') };
+    });
+  });
+  check('call and text buttons show only when the visit has a phone number', flags2.every(r => r.call === r.hasPhone && r.sms === r.hasPhone) && flags2.some(r => r.hasPhone) && flags2.some(r => !r.hasPhone), JSON.stringify(flags2));
+  if (await page.isVisible('#sms-sheet')) await page.click('#sms-cancel');
+  await sleep(200);
+
   // long-press on an Active row -> Archive (touch, no drag)
   await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(200);
   const archName = (await page.textContent('#active-list .vrow >> nth=0 >> b')).trim();
@@ -570,8 +603,20 @@ async function main() {
     await shot(p3, '11-pending-right-handle.png');
     await p3.click('#pending-list .vrow >> nth=0 >> [data-menu]'); await p3.click('#menu button:has-text("Move to Active")'); await sleep(300);
     const al = await handleLayout('#active-list .vrow');
-    const calls2 = await p3.evaluate(() => { const row = document.querySelector('#active-list .vrow'); const c = row.querySelector('.rbtn.call'); const m = row.querySelector('.rbtn.more').getBoundingClientRect(), h = row.querySelector('.handle').getBoundingClientRect(); return { call: c ? c.getBoundingClientRect().right : null, mLeft: m.left, hLeft: h.left }; });
-    check('Active: handle on the right, call and ⋮ buttons left of it, none overlapping', al.h[0] > al.t[1] - 2 && al.m[1] <= al.h[0] + 0.5 && (calls2.call == null || calls2.call <= calls2.mLeft + 0.5) && al.rowRight - al.h[1] < 6, JSON.stringify(al));
+    const calls2 = await p3.evaluate(() => {
+      const row = document.querySelector('#active-list .vrow');
+      const box = sel => { const el = row.querySelector(sel); return el ? el.getBoundingClientRect() : null; };
+      const call = box('.rbtn.call'), sms = box('.rbtn.sms'), m = box('.rbtn.more'), h = box('.handle'), t = box('.txt');
+      return { call: call && { l: call.left, r: call.right, w: call.width }, sms: sms && { l: sms.left, r: sms.right, w: sms.width }, mLeft: m.left, hLeft: h.left, txtRight: t.right };
+    });
+    check('Active: handle on the right, call, text, and ⋮ left of it, none overlapping',
+      al.h[0] > al.t[1] - 2 && al.m[1] <= al.h[0] + 0.5 &&
+      calls2.call && calls2.sms &&
+      calls2.txtRight <= calls2.call.l + 2 &&
+      calls2.call.r <= calls2.sms.l + 0.5 &&
+      calls2.sms.r <= calls2.mLeft + 0.5 &&
+      calls2.call.w >= 40 && calls2.sms.w >= 40 &&
+      al.rowRight - al.h[1] < 6, JSON.stringify(Object.assign({}, al, calls2)));
     await p3.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(600);
     await shot(p3, '12-active-right-handle.png');
     // touch drag from the right-side handle
@@ -737,19 +782,19 @@ async function main() {
       await waitController(page, 12000);
       await sleep(400);
       const before = (await page.textContent('#start-version') || '').trim();
-      check('preview starts at v1.4 before the test bump', before === 'v1.4');
+      check('preview starts at v1.5 before the test bump', before === 'v1.5');
       let loads = 0;
       page.on('load', () => { loads++; });
-      bumpTmp('v1.4-next', 'artistry-route-v1-4-next');
+      bumpTmp('v1.5-next', 'artistry-route-v1-5-next');
       await triggerUpdate(page);
       try {
         await page.waitForFunction(() => {
           const el = document.getElementById('start-version');
-          return el && el.textContent.trim() === 'v1.4-next';
+          return el && el.textContent.trim() === 'v1.5-next';
         }, null, { timeout: 20000 });
       } catch (e) {}
       const after = (await page.textContent('#start-version').catch(() => '') || '').trim();
-      check('idle page auto-reloads to the new version without a manual reopen', after === 'v1.4-next' && loads >= 1, 'version=' + after + ' loads=' + loads);
+      check('idle page auto-reloads to the new version without a manual reopen', after === 'v1.5-next' && loads >= 1, 'version=' + after + ' loads=' + loads);
       await sleep(2500);
       const more = loads;
       await sleep(2000);
@@ -760,8 +805,8 @@ async function main() {
     // --- unsaved input: show the bar instead of reloading ---
     {
       // Restore a known starting version so this context installs the bumped worker as "new"
-      // Files on disk are currently v1.4-next from the previous test. Start this context on v1.4-next,
-      // then bump again to v1.4-bar so controllerchange fires with unsaved work.
+      // Files on disk are currently v1.5-next from the previous test. Start this context on v1.4-next,
+      // then bump again to v1.5-bar so controllerchange fires with unsaved work.
       const { ctx, page } = await newPage({ sw: true, base: BASE2 });
       await waitController(page, 12000);
       await go(page, 'go-planner');
@@ -769,7 +814,7 @@ async function main() {
       check('form is treated as unsaved work', await page.evaluate(() => window.__rt.hasUnsavedWork()));
       let loads = 0;
       page.on('load', () => { loads++; });
-      bumpTmp('v1.4-bar', 'artistry-route-v1-4-bar');
+      bumpTmp('v1.5-bar', 'artistry-route-v1-5-bar');
       await triggerUpdate(page);
       const barAppeared = await page.waitForSelector('#as-update-bar', { timeout: 20000 }).then(() => true).catch(() => false);
       const stillName = await page.inputValue('#client');
@@ -778,11 +823,11 @@ async function main() {
       check('unsaved input keeps the page and shows the refresh bar', loads === 0 && stillName === 'Maria Test' && !!bar && /New version ready, tap to refresh/.test(barText), 'loads=' + loads + ' name=' + stillName + ' bar=' + barText);
       if (bar) {
         await Promise.all([
-          page.waitForFunction(() => (document.getElementById('start-version') || {}).textContent && document.getElementById('start-version').textContent.trim() === 'v1.4-bar', null, { timeout: 15000 }),
+          page.waitForFunction(() => (document.getElementById('start-version') || {}).textContent && document.getElementById('start-version').textContent.trim() === 'v1.5-bar', null, { timeout: 15000 }),
           page.click('#as-update-bar')
         ]).catch(() => {});
         const v = (await page.textContent('#start-version').catch(() => '') || '').trim();
-        check('tapping the refresh bar reloads to the new version', v === 'v1.4-bar', 'version=' + v);
+        check('tapping the refresh bar reloads to the new version', v === 'v1.5-bar', 'version=' + v);
       } else {
         check('tapping the refresh bar reloads to the new version', false, 'bar missing');
       }
@@ -791,7 +836,7 @@ async function main() {
 
     // --- offline navigation still loads ---
     {
-      bumpTmp('v1.4', 'artistry-route-v1-4'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
+      bumpTmp('v1.5', 'artistry-route-v1-5'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
       // Use a fresh cache name already on disk? The TMP app.js may be v1.4-bar. That's fine: install that SW, then go offline and reload.
       const { ctx, page } = await newPage({ sw: true, base: BASE2, init: connInit });
       await waitController(page, 12000);
@@ -843,6 +888,65 @@ async function main() {
     check('v1.4 dark refresh-bar screenshot', dark.visible && /New version ready, tap to refresh/.test(dark.text), JSON.stringify(dark));
     check('v1.4 light refresh-bar screenshot', light.visible && /New version ready, tap to refresh/.test(light.text), JSON.stringify(light));
     check('v1.4 Spanish refresh-bar screenshot', es.visible && /Nueva versión lista, toque para actualizar/.test(es.text), JSON.stringify(es));
+  }
+
+
+  /* ===== v1.5 preview shots + 390px layout: text button and chooser ===== */
+  {
+    const PREVIEW = process.env.PREVIEW_V15 || '/workspace/artistry-route-preview/v1.5';
+    fs.mkdirSync(PREVIEW, { recursive: true });
+    async function setupActiveWithPhone(page) {
+      await go(page, 'go-planner');
+      await fill(page, { name: 'Maria Test', street: '12 Green Ave', city: 'Jupiter', zip: '33458', phone: '(561) 555-0139', note: 'Gate code 4412' });
+      await page.click('#add-btn'); await sleep(300);
+      await page.click('#pending-list .vrow:has-text("Maria Test") >> [data-menu]');
+      await page.click('#menu button:has-text("Move to Active")'); await sleep(300);
+      await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' }));
+      await sleep(300);
+    }
+    async function rowLayout(page) {
+      return page.evaluate(() => {
+        const row = document.querySelector('#active-list .vrow');
+        const box = sel => { const el = row.querySelector(sel); return el ? el.getBoundingClientRect() : null; };
+        const rr = row.getBoundingClientRect(), call = box('.rbtn.call'), sms = box('.rbtn.sms'), more = box('.rbtn.more'), h = box('.handle'), t = box('.txt');
+        const overlap = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+        return {
+          width: rr.width,
+          call: { x: call.x, y: call.y, w: call.width, h: call.height },
+          sms: { x: sms.x, y: sms.y, w: sms.width, h: sms.height },
+          more: { x: more.x, w: more.width },
+          handle: { x: h.x, w: h.width, right: h.right },
+          txtRight: t.right, rowRight: rr.right,
+          overlaps: overlap(call, sms) || overlap(sms, more) || overlap(more, h) || overlap(t, call)
+        };
+      });
+    }
+    const { ctx, page } = await newPage({
+      viewport: { width: 390, height: 844 }, deviceScaleFactor: 2,
+      init: { fn: () => localStorage.setItem('route-settings', JSON.stringify({ lang: 'en', theme: 'dark' })) }
+    });
+    await setupActiveWithPhone(page);
+    const darkLay = await rowLayout(page);
+    check('390px dark: call and text buttons fit with no overlap on the name or handle', !darkLay.overlaps && darkLay.sms.w >= 40 && darkLay.call.w >= 40 && darkLay.txtRight <= darkLay.call.x + 2 && darkLay.handle.right - darkLay.rowRight < 6, JSON.stringify(darkLay));
+    await shot(page, 'row-buttons-dark.png');
+    await page.screenshot({ path: path.join(PREVIEW, 'row-buttons-dark.png') });
+    await page.click('#active-list [data-sms]'); await sleep(300);
+    await page.screenshot({ path: path.join(PREVIEW, 'text-chooser-dark.png') });
+    await ctx.close();
+
+    const { ctx: cL, page: pL } = await newPage({
+      viewport: { width: 390, height: 844 }, deviceScaleFactor: 2,
+      init: { fn: () => localStorage.setItem('route-settings', JSON.stringify({ lang: 'en', theme: 'light' })) }
+    });
+    await setupActiveWithPhone(pL);
+    const lightLay = await rowLayout(pL);
+    check('390px light: call and text buttons fit with no overlap on the name or handle', !lightLay.overlaps && lightLay.sms.w >= 40, JSON.stringify(lightLay));
+    await pL.screenshot({ path: path.join(PREVIEW, 'row-buttons-light.png') });
+    await pL.click('#active-list [data-sms]'); await sleep(300);
+    await pL.screenshot({ path: path.join(PREVIEW, 'text-chooser-light.png') });
+    await cL.close();
+
+    check('v1.5 preview screenshots were written', fs.existsSync(path.join(PREVIEW, 'row-buttons-dark.png')) && fs.existsSync(path.join(PREVIEW, 'row-buttons-light.png')) && fs.existsSync(path.join(PREVIEW, 'text-chooser-dark.png')) && fs.existsSync(path.join(PREVIEW, 'text-chooser-light.png')));
   }
 
   await browser.close(); server.kill();
