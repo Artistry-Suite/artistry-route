@@ -1,7 +1,7 @@
 /* Artistry Route — plan site visits: client list, Pending / Active visits, map, Google Maps route */
 (function () {
   "use strict";
-  var APP_VERSION = "v1.5";
+  var APP_VERSION = "v1.6";
   var APP_NAME = "Route";                       // addedBy / updatedBy on every sheet write
   var SETTINGS_KEY = "route-settings";
   var SUITE_CONN_KEY = "artistry-suite-connection"; // shared with the other Artistry apps on this origin
@@ -47,11 +47,12 @@
       confirmDelete: "Delete the visit for {name}? The client stays in the client list.", deleted: "Visit deleted",
       archived: "Archived · visited {date}", restored: "Back in Pending Visits: {name}",
       noPin: "Not found on the map", approxPin: "Approximate pin (street only)",
+      approxShort: "Approximate pin", exactPin: "Exact pin", expandAria: "Show the full address for {name}", collapseAria: "Hide the full address for {name}", showPinHint: "Tap the address to see its pin on the map", noAddr: "No address saved",
       sugAttrib: "Suggestions: Photon · © OpenStreetMap contributors", findingPin: "Finding on map…", noStreet: "No street, so no pin",
       mapTitle: "Map", mapEmpty: "Drag visits into Active Visits to see them on the map.",
       mapCount: "{n} of {total} active visits on the map.", mapMissing: " {m} couldn't be placed (see the note on the visit).",
       mapFinding: "Finding addresses on the map…", mapOffline: "The map needs an internet connection. Your lists still work offline.",
-      createRoute: "Create Route", routeNone: "Add visits with an address to Active Visits first.",
+      createRoute: "Create Route", viewArchive: "View Archive", routeNone: "Add visits with an address to Active Visits first.",
       routeOne: "Open route in Google Maps", routeOneD: "From your current location · {n} stops",
       routeN: "Route {i} of {total}", routeFirstD: "From your current location · stops {a}–{b}", routeNextD: "From stop {from} · stops {a}–{b}",
       routeSplit: "Google Maps allows up to 10 stops per route link, so your {n} stops are split into {k} routes. Open Route 1 now, then open the next one when you reach its first stop.",
@@ -112,11 +113,12 @@
       confirmDelete: "¿Borrar la visita de {name}? El cliente sigue en la lista de clientes.", deleted: "Visita borrada",
       archived: "Archivada · visitada {date}", restored: "De vuelta en Pendientes: {name}",
       noPin: "No se encontró en el mapa", approxPin: "Marcador aproximado (solo la calle)",
+      approxShort: "Marcador aproximado", exactPin: "Marcador exacto", expandAria: "Mostrar la dirección completa de {name}", collapseAria: "Ocultar la dirección completa de {name}", showPinHint: "Toque la dirección para ver su marcador en el mapa", noAddr: "Sin dirección guardada",
       sugAttrib: "Sugerencias: Photon · © colaboradores de OpenStreetMap", findingPin: "Buscando en el mapa…", noStreet: "Sin calle, sin marcador",
       mapTitle: "Mapa", mapEmpty: "Arrastre visitas a Visitas Activas para verlas en el mapa.",
       mapCount: "{n} de {total} visitas activas en el mapa.", mapMissing: " {m} no se pudieron ubicar (vea la nota en la visita).",
       mapFinding: "Buscando direcciones en el mapa…", mapOffline: "El mapa necesita internet. Sus listas funcionan sin conexión.",
-      createRoute: "Crear Ruta", routeNone: "Primero agregue visitas con dirección a Visitas Activas.",
+      createRoute: "Crear Ruta", viewArchive: "Ver archivo", routeNone: "Primero agregue visitas con dirección a Visitas Activas.",
       routeOne: "Abrir ruta en Google Maps", routeOneD: "Desde su ubicación actual · {n} paradas",
       routeN: "Ruta {i} de {total}", routeFirstD: "Desde su ubicación actual · paradas {a}–{b}", routeNextD: "Desde la parada {from} · paradas {a}–{b}",
       routeSplit: "Google Maps permite hasta 10 paradas por enlace, así que sus {n} paradas se dividen en {k} rutas. Abra la Ruta 1 ahora y la siguiente al llegar a su primera parada.",
@@ -430,6 +432,30 @@
     if (f && f.fail) return "fail";
     return "finding";
   }
+  var expanded = {};                          // visit ids whose card is expanded (kept across re-renders, not saved)
+  function pinNoteHtml(v) {
+    var gs = geoState(v);
+    if (gs === "approx") return '<div class="xa-pin approx">\u2248 ' + escapeHtml(t("approxShort")) + "</div>";
+    if (gs === "ok") return '<div class="xa-pin exact">\u2713 ' + escapeHtml(t("exactPin")) + "</div>";
+    if (gs === "fail") return '<div class="xa-pin nopin">' + escapeHtml(t("noPin")) + "</div>";
+    if (gs === "nostreet") return '<div class="xa-pin nopin">' + escapeHtml(t("noStreet")) + "</div>";
+    if (gs === "finding" && geoPending()) return '<div class="xa-pin">' + escapeHtml(t("findingPin")) + "</div>";
+    return "";
+  }
+  // Expanded card: Street on its own line, then "City, FL Zip".
+  function xaddrHtml(v, active) {
+    var street = clean(v.street);
+    var sz = [clean(v.state).toUpperCase() || DEFAULT_STATE, clean(v.zip)].filter(Boolean).join(" ");
+    var cityL = [clean(v.city), sz].filter(Boolean).join(", ");
+    var open = !!expanded[v.id];
+    var body = (street ? '<div class="xa-street">' + escapeHtml(street) + "</div>" : "") +
+      (cityL ? '<div class="xa-city">' + escapeHtml(cityL) + "</div>" : "") +
+      (!street && !clean(v.city) && !clean(v.zip) ? '<div class="xa-city">' + escapeHtml(t("noAddr")) + "</div>" : "") +
+      pinNoteHtml(v) +
+      "";
+    return '<div class="xaddr' + (open ? " open" : "") + '" aria-hidden="' + (open ? "false" : "true") + '"><div class="xaddr-clip"><div class="xaddr-in"' +
+      ">" + body + "</div></div></div>";
+  }
   function rowHtml(v, active, n) {
     var addr = fullAddress(v), sub = "";
     if (active) {
@@ -441,13 +467,16 @@
       if (v.note) parts.push('<span class="note">' + escapeHtml(v.note) + "</span>");
       if (parts.length) sub = '<div class="sub">' + parts.join(" · ") + "</div>";
     }
-    return '<div class="vrow" data-id="' + escapeHtml(v.id) + '">' +
+    var open = !!expanded[v.id], nm = v.name || t("noName");
+    return '<div class="vrow' + (open ? " expanded" : "") + '" data-id="' + escapeHtml(v.id) + '">' +
       (active ? '<span class="num">' + n + "</span>" : "") +
-      '<div class="txt"><div class="line"><b>' + escapeHtml(v.name || t("noName")) + "</b>" + (addr ? ' <span class="addr">· ' + escapeHtml(addr) + "</span>" : "") + "</div>" + sub + "</div>" +
+      '<div class="txt" role="button" tabindex="0" aria-expanded="' + (open ? "true" : "false") + '" aria-label="' + escapeHtml(t(open ? "collapseAria" : "expandAria", { name: nm })) + '"><div class="line"><b>' + escapeHtml(nm) + "</b>" + (addr ? ' <span class="addr">\u00b7 ' + escapeHtml(addr) + "</span>" : "") + "</div>" + sub +
+      "</div>" +
       (active && phoneDigits(v.phone) ? '<button type="button" class="rbtn call" data-call="' + escapeHtml(v.id) + '" data-sound="none" aria-label="' + escapeHtml(t("callAria", { name: v.name })) + '">' + ICON.call + "</button>" +
         '<button type="button" class="rbtn sms" data-sms="' + escapeHtml(v.id) + '" data-sound="none" aria-label="' + escapeHtml(t("textAria", { name: v.name })) + '">' + ICON.text + "</button>" : "") +
       '<button type="button" class="rbtn more" data-menu="' + escapeHtml(v.id) + '" aria-label="' + escapeHtml(t("moreAria")) + '">' + ICON.more + "</button>" +
       '<span class="handle" role="button" aria-label="' + escapeHtml(t("dragAria")) + '">' + ICON.handle + "</span>" +
+      xaddrHtml(v, active) +
       "</div>";
   }
   var dragging = false;
@@ -608,6 +637,50 @@
   activeEl.addEventListener("contextmenu", function (e) { e.preventDefault(); });
   activeEl.addEventListener("click", function (e) { if (suppressClick) { suppressClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
   $("pending-list").addEventListener("contextmenu", function (e) { if (e.target.closest(".vrow")) e.preventDefault(); });
+
+  /* ---------------- tap the card body -> expand / collapse the full address ----------------
+     Only a short tap on the name / card body toggles. The call, text, ⋮ and drag handle are left alone,
+     a long-press still opens Archive (its click is swallowed by suppressClick above), and a finger that
+     moved (scroll or drag) never toggles. */
+  var tapStart = null;
+  function onTapDown(e) { tapStart = { x: e.clientX, y: e.clientY, moved: false, t: Date.now() }; }
+  function onTapMove(e) { if (tapStart && (Math.abs(e.clientX - tapStart.x) > 10 || Math.abs(e.clientY - tapStart.y) > 10)) tapStart.moved = true; }
+  function setExpanded(row, open) {
+    var id = row.getAttribute("data-id"), txt = row.querySelector(".txt"), box = row.querySelector(".xaddr");
+    if (open) expanded[id] = 1; else delete expanded[id];
+    row.classList.toggle("expanded", open);
+    if (box) { box.classList.toggle("open", open); box.setAttribute("aria-hidden", open ? "false" : "true"); }
+    if (txt) {
+      txt.setAttribute("aria-expanded", open ? "true" : "false");
+      var v = getVisit(id), nm = (v && v.name) || t("noName");
+      txt.setAttribute("aria-label", t(open ? "collapseAria" : "expandAria", { name: nm }));
+    }
+  }
+  function toggleRow(row) {
+    var open = !expanded[row.getAttribute("data-id")];
+    setExpanded(row, open);
+    if (open && row.closest("#active-list")) focusPin(row.getAttribute("data-id"));
+  }
+  function onRowClick(e) {
+    if (dragging) return;
+    if (e.target.closest(".handle, .rbtn, button, a")) return;
+    var row = e.target.closest(".vrow"); if (!row) return;
+    if (tapStart && tapStart.moved) { tapStart = null; return; }
+    tapStart = null;
+    toggleRow(row);
+  }
+  function onRowKey(e) {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    var txt = e.target.closest(".txt"); if (!txt || e.target !== txt) return;
+    var row = txt.closest(".vrow"); if (!row) return;
+    e.preventDefault(); toggleRow(row);
+  }
+  [$("pending-list"), activeEl].forEach(function (list) {
+    list.addEventListener("pointerdown", onTapDown);
+    list.addEventListener("pointermove", onTapMove);
+    list.addEventListener("click", onRowClick);
+    list.addEventListener("keydown", onRowKey);
+  });
 
   /* ---------------- calling: Phone (tel:) or Google Voice ---------------- */
   function e164(p) {
@@ -831,7 +904,7 @@
   });
 
   /* ---------------- map (Leaflet + OpenStreetMap tiles) ---------------- */
-  var map = null, pinLayer = null, lastFitSig = "", tileErrors = 0;
+  var map = null, pinLayer = null, markersById = {}, lastFitSig = "", tileErrors = 0;
   function ensureMap() {
     if (!window.L || currentView !== "planner") return;
     if (!map) {
@@ -849,13 +922,13 @@
   function updateMap(force) {
     if (!map) { updateMapStatus(); return; }
     var act = byStatus(loadVisits(), "active");
-    pinLayer.clearLayers();
+    pinLayer.clearLayers(); markersById = {};
     var pts = [], sig = [];
     act.forEach(function (v, i) {
       var g = coordsFor(v);
       if (!clean(v.street) || !g) return;
       var icon = L.divIcon({ className: "", html: '<div class="pin"><span>' + (i + 1) + "</span></div>", iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28] });
-      L.marker([g.lat, g.lon], { icon: icon, title: v.name }).bindPopup("<b>" + escapeHtml(i + 1 + ". " + v.name) + "</b><br>" + escapeHtml(fullAddress(v))).addTo(pinLayer);
+      markersById[v.id] = L.marker([g.lat, g.lon], { icon: icon, title: v.name }).bindPopup("<b>" + escapeHtml(i + 1 + ". " + v.name) + "</b><br>" + escapeHtml(fullAddress(v))).addTo(pinLayer);
       pts.push([g.lat, g.lon]); sig.push(g.lat.toFixed(5) + "," + g.lon.toFixed(5));
     });
     var s = sig.slice().sort().join("|");
@@ -866,6 +939,13 @@
       else if (pts.length > 1) map.fitBounds(pts, { padding: [36, 36], maxZoom: 15 });
     }
     updateMapStatus(act, pts.length);
+  }
+  // Center the map on one visit's pin and open its label. scroll = also bring the map into view.
+  function focusPin(id) {
+    var m = markersById[id]; if (!map || !m) return;
+    var ll = m.getLatLng();
+    map.setView(ll, Math.max(map.getZoom(), 16), { animate: true });
+    m.openPopup();
   }
   function updateMapStatus(act, placed) {
     var el = $("map-status"); if (!el) return;
@@ -907,6 +987,9 @@
     return links;
   }
   function clearRouteLinks() { var b = $("route-links"); b.innerHTML = ""; b.classList.add("hidden"); }
+  // "View Archive" under Create Route: opens the same Archive screen as the home screen.
+  // It pushes a history entry, so the phone's Back button returns to the Route Planner.
+  $("view-archive-btn").addEventListener("click", function () { showView("archive"); });
   $("route-btn").addEventListener("click", function () {
     var r = routeStops(), box = $("route-links");
     if (!r.stops.length) { toast(t("routeNone"), true); clearRouteLinks(); return; }

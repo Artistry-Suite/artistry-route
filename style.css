@@ -482,7 +482,7 @@ body.light #start .hub-btn {
 .vlist:empty { border: 1.5px dashed var(--btn-border); align-items: center; justify-content: center; }
 .vlist:empty::before { content: attr(data-empty); color: var(--muted-text); font-size: 14px; font-style: italic; padding: 0 12px; text-align: center; }
 .vrow {
-  display: flex; align-items: center; gap: 2px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px;
   min-height: 56px; padding: 0 0 0 10px;
   border: 1.5px solid var(--btn-border); border-radius: 12px;
   background: var(--btn-bg); color: var(--text);
@@ -615,3 +615,29 @@ body.light #as-update-bar {
 body.has-update-bar {
   padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
 }
+
+/* v1.6: tap a visit card to expand the full address */
+.vrow .xaddr { flex: 0 0 100%; display: grid; grid-template-rows: 0fr; transition: grid-template-rows .28s ease; }
+.vrow .xaddr.open { grid-template-rows: 1fr; }
+.vrow .xaddr-clip { overflow: hidden; min-height: 0; }
+.vrow .xaddr-in {
+  margin: 0 10px 10px 10px; padding: 8px 10px; border-radius: 10px;
+  border-left: 3px solid var(--gold); background: rgba(232,195,122,.08);
+  opacity: 0; transition: opacity .25s ease;
+}
+.vrow .xaddr.open .xaddr-in { opacity: 1; }
+body.light .vrow .xaddr-in { background: rgba(154,107,18,.07); }
+.vrow .xa-street { font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.vrow .xa-city { font-size: 14.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.vrow .xa-pin { font-size: 12.5px; margin-top: 5px; color: var(--muted-text); }
+.vrow .xa-pin.approx { color: var(--gold); font-weight: 700; }
+.vrow .xa-pin.exact { color: var(--accent-2); }
+body.light .vrow .xa-pin.exact { color: var(--accent); }
+.vrow .xa-pin.nopin { color: var(--danger); }
+.vrow .txt { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.vrow .txt:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; border-radius: 8px; }
+@media (prefers-reduced-motion: reduce) { .vrow .xaddr, .vrow .xaddr-in { transition: none; } }
+
+/* v1.6: View Archive under Create Route (secondary / outline) */
+#view-archive-btn { width: 100%; margin-top: 10px; border-color: var(--accent-2); color: var(--btn-text); }
+body.light #view-archive-btn { border-color: var(--accent); color: var(--accent); }

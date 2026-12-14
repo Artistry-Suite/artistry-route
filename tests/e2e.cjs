@@ -124,7 +124,7 @@ async function main() {
   {
     const { ctx, page } = await newPage();
     await shot(page, '01-main-screen.png');
-    check('start screen logo is Routes and the version is v1.5', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.5');
+    check('start screen logo is Routes and the version is v1.6', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.6');
     const title = await page.title();
     check('document title is Routes', title === 'Routes');
 
@@ -782,7 +782,7 @@ async function main() {
       await waitController(page, 12000);
       await sleep(400);
       const before = (await page.textContent('#start-version') || '').trim();
-      check('preview starts at v1.5 before the test bump', before === 'v1.5');
+      check('preview starts at v1.6 before the test bump', before === 'v1.6');
       let loads = 0;
       page.on('load', () => { loads++; });
       bumpTmp('v1.5-next', 'artistry-route-v1-5-next');
@@ -836,7 +836,7 @@ async function main() {
 
     // --- offline navigation still loads ---
     {
-      bumpTmp('v1.5', 'artistry-route-v1-5'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
+      bumpTmp('v1.6', 'artistry-route-v1-6'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
       // Use a fresh cache name already on disk? The TMP app.js may be v1.4-bar. That's fine: install that SW, then go offline and reload.
       const { ctx, page } = await newPage({ sw: true, base: BASE2, init: connInit });
       await waitController(page, 12000);
@@ -947,6 +947,216 @@ async function main() {
     await cL.close();
 
     check('v1.5 preview screenshots were written', fs.existsSync(path.join(PREVIEW, 'row-buttons-dark.png')) && fs.existsSync(path.join(PREVIEW, 'row-buttons-light.png')) && fs.existsSync(path.join(PREVIEW, 'text-chooser-dark.png')) && fs.existsSync(path.join(PREVIEW, 'text-chooser-light.png')));
+  }
+
+
+  /* ===== v1.6 preview: tap a visit card to expand the full address ===== */
+  {
+    const PREVIEW = process.env.PREVIEW_V16_ADDR || '/workspace/artistry-route-preview/v1.6-address';
+    fs.mkdirSync(PREVIEW, { recursive: true });
+    const visits = [
+      { id: 'xa1', name: 'Maria Alvarez', street: '137 Oak St', city: 'Palm Beach Gardens', state: 'FL', zip: '33410', phone: '(561) 555-1001', note: 'Gate code 4412', status: 'active' },
+      { id: 'xa2', name: 'Mike Bergeron', street: '67 West Palm Ave', city: 'Lake Worth', state: 'FL', zip: '33467', phone: '5615551002', note: '', status: 'active' },
+      { id: 'xa3', name: 'Nowhere Ned', street: '1 Nowhere Rd', city: 'Atlantis', state: 'FL', zip: '33462', phone: '', note: '', status: 'active' },
+      { id: 'xa4', name: 'Street Only Sam', street: 'Hood Road', city: 'Palm Beach Gardens', state: 'FL', zip: '33418', phone: '5615551004', note: '', status: 'active' },
+      { id: 'xp1', name: 'Pending Paula', street: '250 Lighthouse Dr', city: 'Jupiter', state: '', zip: '33458', phone: '5615551005', note: '', status: 'pending' },
+      { id: 'xp2', name: 'Pending Pete', street: '12 Palm Way', city: 'Tequesta', state: 'FL', zip: '33469', phone: '', note: '', status: 'pending' },
+      { id: 'xp3', name: 'Pending Pam', street: '9 Riverside Dr', city: 'Wellington', state: 'FL', zip: '33414', phone: '', note: '', status: 'pending' }
+    ];
+    const initFor = theme => ({ fn: ([vs, th]) => { localStorage.setItem('route-visits', JSON.stringify(vs)); localStorage.setItem('route-settings', JSON.stringify({ lang: 'en', theme: th })); }, arg: [visits, theme] });
+    const expandedIds = (page, list) => page.$$eval(list + ' .vrow', rows => rows.filter(r => r.querySelector('.xaddr.open') && r.querySelector('.xaddr').getBoundingClientRect().height > 10).map(r => r.getAttribute('data-id')));
+    const addrLines = (page, id) => page.$eval('.vrow[data-id="' + id + '"] .xaddr-in', el => Array.from(el.children).map(c => c.textContent.trim()));
+    async function tap(page, cdp, sel) {
+      const b = await page.locator(sel).boundingBox();
+      const x = b.x + Math.min(30, b.width / 2), y = b.y + b.height / 2;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await sleep(60);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await sleep(450);
+    }
+    async function shots(theme) {
+      const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, init: initFor(theme) });
+      const cdp = await ctx.newCDPSession(page);
+      await go(page, 'go-planner');
+      for (let i = 0; i < 30; i++) { const s = await page.textContent('#map-status'); if (!/Finding/.test(s)) break; await sleep(500); }
+      await sleep(1500);
+      await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(300);
+      check('v1.6 ' + theme + ': all cards start collapsed', (await expandedIds(page, '#active-list')).length === 0 && (await expandedIds(page, '#pending-list')).length === 0);
+      await page.screenshot({ path: path.join(PREVIEW, 'collapsed-' + theme + '.png') });
+      if (theme === 'dark') {
+        // expand by tapping the client name
+        await tap(page, cdp, '#active-list .vrow[data-id="xa1"] b');
+        const ex = await expandedIds(page, '#active-list');
+        check('tapping the client name in Active Visits expands that card only', ex.length === 1 && ex[0] === 'xa1', ex.join(','));
+        const l1 = await addrLines(page, 'xa1');
+        check('expanded card shows Street on one line, then City, FL Zip', l1[0] === '137 Oak St' && l1[1] === 'Palm Beach Gardens, FL 33410', JSON.stringify(l1));
+        check('expanded card with an exact pin says "Exact pin"', l1.some(x => /Exact pin/.test(x)) && !l1.some(x => /Approximate/.test(x)), JSON.stringify(l1));
+        check('aria-expanded is true on the expanded card', (await page.getAttribute('#active-list .vrow[data-id="xa1"] .txt', 'aria-expanded')) === 'true');
+        const fit = await page.evaluate(() => { const el = document.querySelector('#active-list .vrow[data-id="xa1"] .xaddr-in'); const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, vw: innerWidth, scrollW: document.documentElement.scrollWidth }; });
+        check('expanded address fits a 390px phone with no sideways scroll', fit.left >= 0 && fit.right <= fit.vw && fit.scrollW <= fit.vw, JSON.stringify(fit));
+        await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(300);
+        await page.screenshot({ path: path.join(PREVIEW, 'expanded-dark.png') });
+
+        // approximate pin flagged
+        await tap(page, cdp, '#active-list .vrow[data-id="xa4"] b');
+        const l4 = await addrLines(page, 'xa4');
+        check('expanded card whose pin came from a fallback is flagged "Approximate pin"', l4.some(x => /Approximate pin/.test(x)), JSON.stringify(l4));
+        await tap(page, cdp, '#active-list .vrow[data-id="xa3"] b');
+        const l3 = await addrLines(page, 'xa3');
+        check('expanded card with no pin says "Not found on the map"', l3.some(x => /Not found on the map/.test(x)), JSON.stringify(l3));
+        await tap(page, cdp, '#active-list .vrow[data-id="xa2"] b');
+        const l2 = await addrLines(page, 'xa2');
+        check('Mike (found by the no-city fallback, still the house number) shows the full address and an exact pin', l2[0] === '67 West Palm Ave' && l2[1] === 'Lake Worth, FL 33467' && l2.some(x => /Exact pin/.test(x)), JSON.stringify(l2));
+
+        // tap again collapses
+        await tap(page, cdp, '#active-list .vrow[data-id="xa1"] b');
+        check('tapping the name again collapses the card', !(await expandedIds(page, '#active-list')).includes('xa1'));
+        await tap(page, cdp, '#active-list .vrow[data-id="xa1"] b');
+        await tap(page, cdp, '#active-list .vrow[data-id="xa1"] .xa-street');
+        check('tapping the expanded address also collapses the card', !(await expandedIds(page, '#active-list')).includes('xa1'));
+
+        // buttons do not toggle
+        const before = await expandedIds(page, '#active-list');
+        await page.click('#active-list .vrow[data-id="xa1"] [data-call]'); await sleep(300);
+        const callOpen = await page.isVisible('#call-sheet');
+        await page.click('#call-cancel'); await sleep(250);
+        await page.click('#active-list .vrow[data-id="xa1"] [data-sms]'); await sleep(300);
+        const smsOpen = await page.isVisible('#sms-sheet');
+        await page.click('#sms-cancel'); await sleep(250);
+        await page.click('#active-list .vrow[data-id="xa1"] [data-menu]'); await sleep(250);
+        const menuOpen = await page.isVisible('#menu');
+        await page.keyboard.press('Escape'); await page.mouse.click(5, 400); await sleep(250);
+        await tap(page, cdp, '#active-list .vrow[data-id="xa1"] .handle');
+        const after = await expandedIds(page, '#active-list');
+        check('call, text, ⋮ and the drag handle still work and do not expand or collapse the card',
+          callOpen && smsOpen && menuOpen && JSON.stringify(before) === JSON.stringify(after), `call=${callOpen} sms=${smsOpen} menu=${menuOpen} before=${before} after=${after}`);
+
+        // expanded state survives a re-render (e.g. geocoding refresh)
+        await page.evaluate(() => window.__rt.renderLists()); await sleep(200);
+        check('expanded cards stay expanded when the lists re-render', JSON.stringify(await expandedIds(page, '#active-list')) === JSON.stringify(before), JSON.stringify(await expandedIds(page, '#active-list')));
+
+        // long-press still archives, and does not expand
+        await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(200);
+        const xa2Before = (await expandedIds(page, '#active-list')).includes('xa2');
+        const bb = await page.locator('#active-list .vrow[data-id="xa2"] b').boundingBox();
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bb.x + 10, y: bb.y + bb.height / 2 }] });
+        await sleep(800);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(300);
+        const lp = await page.$$eval('#menu:not(.hidden) button', e => e.map(x => x.textContent));
+        check('long-press on the client name still shows Archive', lp.join() === 'Archive', lp.join(','));
+        check('long-press does not toggle the card open or closed', (await expandedIds(page, '#active-list')).includes('xa2') === xa2Before, 'expanded before=' + xa2Before);
+        await page.click('#menu button:has-text("Archive")'); await sleep(400);
+        const archived = JSON.parse(await ls(page, 'route-visits')).find(v => v.id === 'xa2');
+        check('long-press Archive still archives the visit', archived && archived.status === 'archived');
+
+        // a plain tap afterwards still expands (suppress flag cleared)
+        await tap(page, cdp, '#active-list .vrow[data-id="xa1"] b');
+        check('a normal tap after a long-press still expands', (await expandedIds(page, '#active-list')).includes('xa1'));
+
+        // drag to reorder within Active still works and does not toggle
+        await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(200);
+        const order0 = await page.$$eval('#active-list .vrow', r => r.map(x => x.getAttribute('data-id')));
+        const exp0 = await expandedIds(page, '#active-list');
+        const a = await page.locator('#active-list .vrow >> nth=0 >> .handle').boundingBox();
+        const b = await page.locator('#active-list .vrow >> nth=-1').boundingBox();
+        const x0 = a.x + a.width / 2, y0 = a.y + a.height / 2, y1 = b.y + b.height - 4;
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y: y0 }] });
+        for (let i = 1; i <= 16; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0, y: y0 + (y1 - y0) * i / 16 }] }); await sleep(30); }
+        await sleep(150);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(600);
+        const order1 = await page.$$eval('#active-list .vrow', r => r.map(x => x.getAttribute('data-id')));
+        const saved = JSON.parse(await ls(page, 'route-visits')).filter(v => v.status === 'active').map(v => v.id);
+        check('drag by the handle still reorders Active Visits', order1.join() !== order0.join() && order1.join() === saved.join(), order0.join() + ' -> ' + order1.join());
+        check('dragging does not expand or collapse cards', JSON.stringify((await expandedIds(page, '#active-list')).sort()) === JSON.stringify(exp0.sort()), exp0.join() + ' | ' + (await expandedIds(page, '#active-list')).join());
+
+        // Pending: same tap-to-expand; drag Pending -> Active still works
+        await page.evaluate(() => document.getElementById('pending-section').scrollIntoView({ block: 'start' })); await sleep(200);
+        await tap(page, cdp, '#pending-list .vrow[data-id="xp1"] b');
+        const pe = await expandedIds(page, '#pending-list');
+        const lp1 = await addrLines(page, 'xp1');
+        check('Pending Visits: tapping the name expands the full address (blank state shows FL)', pe.length === 1 && pe[0] === 'xp1' && lp1[0] === '250 Lighthouse Dr' && lp1[1] === 'Jupiter, FL 33458', pe.join() + ' ' + JSON.stringify(lp1));
+        await tap(page, cdp, '#pending-list .vrow[data-id="xp1"] b');
+        check('Pending Visits: tapping again collapses', (await expandedIds(page, '#pending-list')).length === 0);
+        const act0 = await page.$$eval('#active-list .vrow', r => r.length);
+        const h = await page.locator('#pending-list .vrow[data-id="xp2"] .handle').boundingBox();
+        const t = await page.locator('#active-list').boundingBox();
+        const hx = h.x + h.width / 2, hy = h.y + h.height / 2;
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: hx, y: hy }] });
+        for (let i = 1; i <= 16; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: hx, y: hy + (t.y + 10 - hy) * i / 16 }] }); await sleep(30); }
+        await sleep(150);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(600);
+        check('drag from Pending into Active still works', (await page.$$eval('#active-list .vrow', r => r.length)) === act0 + 1);
+
+        // Spanish labels
+        await home(page); await go(page, 'go-settings'); await page.click('[data-setting="lang"][data-value="es"]'); await sleep(200);
+        await home(page); await sleep(400); await go(page, 'go-planner'); await sleep(2500);
+        const esTxt = await page.$$eval('.vrow .xaddr-in', els => els.map(e => e.textContent));
+        check('Spanish: pin notes are translated', esTxt.some(x => /Marcador aproximado/.test(x)) && esTxt.some(x => /Marcador exacto/.test(x)), esTxt.join(' | ').slice(0, 200));
+      } else {
+        await tap(page, cdp, '#active-list .vrow[data-id="xa1"] b');
+        await tap(page, cdp, '#active-list .vrow[data-id="xa4"] b');
+        await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(400);
+        check('v1.6 light: expanded cards open', (await expandedIds(page, '#active-list')).length === 2);
+        await page.screenshot({ path: path.join(PREVIEW, 'expanded-light.png') });
+        await tap(page, cdp, '#active-list .vrow[data-id="xa1"] b');
+        await tap(page, cdp, '#active-list .vrow[data-id="xa4"] b');
+        await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(400);
+        await page.screenshot({ path: path.join(PREVIEW, 'collapsed-light.png') });
+      }
+      await ctx.close();
+    }
+    await shots('dark');
+    await shots('light');
+    check('v1.6 address screenshots were written', ['collapsed-dark.png', 'expanded-dark.png', 'collapsed-light.png', 'expanded-light.png'].every(f => fs.existsSync(path.join(PREVIEW, f))));
+  }
+
+
+  /* ===== v1.6 preview: "View Archive" button under Create Route ===== */
+  {
+    const PREVIEW = process.env.PREVIEW_V16_ADDR || '/workspace/artistry-route-preview/v1.6-address';
+    fs.mkdirSync(PREVIEW, { recursive: true });
+    const visits = [
+      { id: 'va1', name: 'Maria Alvarez', street: '137 Oak St', city: 'Palm Beach Gardens', state: 'FL', zip: '33410', phone: '(561) 555-1001', status: 'active' },
+      { id: 'va2', name: 'Archived Andy', street: '88 Palm Way', city: 'Jupiter', state: 'FL', zip: '33458', phone: '', status: 'archived', visited: '2026-12-10', archivedAt: '2026-12-10T15:00:00.000Z' },
+      { id: 'va3', name: 'Archived Ana', street: '12 Riverside Dr', city: 'Wellington', state: 'FL', zip: '33414', phone: '', status: 'archived', visited: '2026-12-11', archivedAt: '2026-12-11T15:00:00.000Z' }
+    ];
+    for (const [theme, lang] of [['dark', 'en'], ['light', 'en'], ['dark', 'es']]) {
+      const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2,
+        init: { fn: ([vs, th, lg]) => { localStorage.setItem('route-visits', JSON.stringify(vs)); localStorage.setItem('route-settings', JSON.stringify({ lang: lg, theme: th })); }, arg: [visits, theme, lang] } });
+      await go(page, 'go-planner');
+      await sleep(800);
+      const lay = await page.evaluate(() => {
+        const r = document.getElementById('route-btn').getBoundingClientRect(), v = document.getElementById('view-archive-btn').getBoundingClientRect();
+        const cs = getComputedStyle(document.getElementById('view-archive-btn')), rs = getComputedStyle(document.getElementById('route-btn'));
+        return { below: v.top >= r.bottom - 0.5, gap: v.top - r.bottom, sameWidth: Math.abs(v.width - r.width) < 1, vLeft: v.left, vRight: v.right, vw: innerWidth,
+          text: document.getElementById('view-archive-btn').textContent.trim(), visible: v.height > 0 && cs.visibility !== 'hidden',
+          bg: cs.backgroundColor, border: cs.borderTopColor, borderW: cs.borderTopWidth, color: cs.color, routeBg: rs.backgroundColor, scrollW: document.documentElement.scrollWidth, light: document.body.classList.contains('light') };
+      });
+      check(`View Archive (${theme}/${lang}) is visible directly under Create Route, full width, fits 390px`,
+        lay.visible && lay.below && lay.gap < 24 && lay.sameWidth && lay.vLeft >= 0 && lay.vRight <= lay.vw && lay.scrollW <= lay.vw && lay.text === (lang === 'es' ? 'Ver archivo' : 'View Archive'), JSON.stringify(lay));
+      check(`View Archive (${theme}/${lang}) is an outline button, unlike the filled Create Route`, parseFloat(lay.borderW) >= 1 && lay.bg !== lay.routeBg && /rgba\(0, 0, 0, 0\)|transparent/.test(lay.bg), JSON.stringify({ bg: lay.bg, border: lay.border, routeBg: lay.routeBg }));
+      await page.locator('#view-archive-btn').scrollIntoViewIfNeeded(); await sleep(300);
+      await page.screenshot({ path: path.join(PREVIEW, `route-buttons-${theme}${lang === 'es' ? '-es' : ''}.png`) });
+      if (theme === 'dark' && lang === 'en') {
+        await page.click('#view-archive-btn'); await sleep(600);
+        const onArchive = await page.isVisible('#view-archive') && !(await page.isVisible('#view-planner'));
+        const names = await page.$$eval('#archive-list .arow .n', e => e.map(x => x.textContent));
+        check('View Archive opens the Archive screen listing archived visits', onArchive && names.includes('Archived Andy') && names.includes('Archived Ana'), names.join(', '));
+        await page.screenshot({ path: path.join(PREVIEW, 'view-archive-opened.png') });
+        await page.click('#archive-list .arow:has-text("Archived Andy") [data-restore]'); await sleep(400);
+        const andy = JSON.parse(await ls(page, 'route-visits')).find(v => v.id === 'va2');
+        check('Restore from that Archive puts the visit back in Pending Visits', andy && andy.status === 'pending', andy && andy.status);
+        await page.goBack(); await sleep(600);
+        check('phone Back from the Archive returns to the Route Planner', (await page.isVisible('#view-planner')) && !(await page.isVisible('#view-archive')));
+        const pend = await page.$$eval('#pending-list .vrow b', e => e.map(x => x.textContent));
+        check('the restored visit shows in Pending Visits back in the Route Planner', pend.includes('Archived Andy'), pend.join(', '));
+        await page.click('#view-archive-btn'); await sleep(500);
+        await page.click('#home-btn'); await sleep(500);
+        check('the Home button from the Archive still goes to the start screen (existing behavior)', await page.isVisible('#go-planner'));
+      }
+      await ctx.close();
+    }
+    check('v1.6 route-button screenshots were written', ['route-buttons-dark.png', 'route-buttons-light.png', 'route-buttons-dark-es.png'].every(f => fs.existsSync(path.join(PREVIEW, f))));
   }
 
   await browser.close(); server.kill();
