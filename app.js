@@ -1,7 +1,7 @@
 /* Artistry Route — plan site visits: client list, Pending / Active visits, map, Google Maps route */
 (function () {
   "use strict";
-  var APP_VERSION = "v1.6";
+  var APP_VERSION = "v1.7";
   var APP_NAME = "Route";                       // addedBy / updatedBy on every sheet write
   var SETTINGS_KEY = "route-settings";
   var SUITE_CONN_KEY = "artistry-suite-connection"; // shared with the other Artistry apps on this origin
@@ -48,6 +48,7 @@
       archived: "Archived · visited {date}", restored: "Back in Pending Visits: {name}",
       noPin: "Not found on the map", approxPin: "Approximate pin (street only)",
       approxShort: "Approximate pin", exactPin: "Exact pin", expandAria: "Show the full address for {name}", collapseAria: "Hide the full address for {name}", showPinHint: "Tap the address to see its pin on the map", noAddr: "No address saved",
+      noteSaved: "Saved", noteSavedToast: "Visit note saved", numberCopied: "Number copied. Paste it in Google Voice.", voiceOpenApp: "Google Voice",
       sugAttrib: "Suggestions: Photon · © OpenStreetMap contributors", findingPin: "Finding on map…", noStreet: "No street, so no pin",
       mapTitle: "Map", mapEmpty: "Drag visits into Active Visits to see them on the map.",
       mapCount: "{n} of {total} active visits on the map.", mapMissing: " {m} couldn't be placed (see the note on the visit).",
@@ -114,6 +115,7 @@
       archived: "Archivada · visitada {date}", restored: "De vuelta en Pendientes: {name}",
       noPin: "No se encontró en el mapa", approxPin: "Marcador aproximado (solo la calle)",
       approxShort: "Marcador aproximado", exactPin: "Marcador exacto", expandAria: "Mostrar la dirección completa de {name}", collapseAria: "Ocultar la dirección completa de {name}", showPinHint: "Toque la dirección para ver su marcador en el mapa", noAddr: "Sin dirección guardada",
+      noteSaved: "Guardado", noteSavedToast: "Nota de la visita guardada", numberCopied: "Número copiado. Péguelo en Google Voice.", voiceOpenApp: "Google Voice",
       sugAttrib: "Sugerencias: Photon · © colaboradores de OpenStreetMap", findingPin: "Buscando en el mapa…", noStreet: "Sin calle, sin marcador",
       mapTitle: "Mapa", mapEmpty: "Arrastre visitas a Visitas Activas para verlas en el mapa.",
       mapCount: "{n} de {total} visitas activas en el mapa.", mapMissing: " {m} no se pudieron ubicar (vea la nota en la visita).",
@@ -263,6 +265,7 @@
   /* ---------------- navigation (same feel as the other Artistry apps) ---------------- */
   var started = false, currentView = null;
   function showView(name, push) {
+    saveAllNoteBoxes(true);
     for (var v in views) views[v].classList.toggle("hidden", v !== name);
     currentView = name; closeMenu(); closeSheets();
     if (name === "archive") renderArchive();
@@ -282,6 +285,7 @@
     setTimeout(function () { if (startEl.classList.contains("fade-out")) startEl.style.visibility = "hidden"; }, first ? 1500 : 500);
   }
   function goHome(fromPop) {
+    saveAllNoteBoxes(true);
     closeMenu(); closeSheets();
     startEl.style.visibility = ""; startEl.classList.add("quick"); startEl.removeAttribute("aria-hidden");
     void startEl.offsetWidth;
@@ -432,6 +436,7 @@
     if (f && f.fail) return "fail";
     return "finding";
   }
+  var noteDrafts = {};                        // unsaved typing in an open card's note box, by visit id
   var expanded = {};                          // visit ids whose card is expanded (kept across re-renders, not saved)
   function pinNoteHtml(v) {
     var gs = geoState(v);
@@ -441,6 +446,13 @@
     if (gs === "nostreet") return '<div class="xa-pin nopin">' + escapeHtml(t("noStreet")) + "</div>";
     if (gs === "finding" && geoPending()) return '<div class="xa-pin">' + escapeHtml(t("findingPin")) + "</div>";
     return "";
+  }
+  // v1.7: the expanded card also has the visit-note box (same "note" field as the Client form).
+  function noteBoxHtml(v) {
+    var val = noteDrafts[v.id] != null ? noteDrafts[v.id] : (v.note || "");
+    return '<div class="xa-note"><div class="xa-note-head"><label for="xn-' + escapeHtml(v.id) + '">' + escapeHtml(t("visitNote")) + '</label><span class="xa-saved" aria-live="polite"></span></div>' +
+      '<textarea class="field xnote" id="xn-' + escapeHtml(v.id) + '" data-note-for="' + escapeHtml(v.id) + '" rows="3" maxlength="500" placeholder="' + escapeHtml(t("notePh")) + '">' + escapeHtml(val) + "</textarea>" +
+      '<div class="xa-note-hint">' + escapeHtml(t("noteHint")) + "</div></div>";
   }
   // Expanded card: Street on its own line, then "City, FL Zip".
   function xaddrHtml(v, active) {
@@ -452,7 +464,7 @@
       (cityL ? '<div class="xa-city">' + escapeHtml(cityL) + "</div>" : "") +
       (!street && !clean(v.city) && !clean(v.zip) ? '<div class="xa-city">' + escapeHtml(t("noAddr")) + "</div>" : "") +
       pinNoteHtml(v) +
-      "";
+      noteBoxHtml(v);
     return '<div class="xaddr' + (open ? " open" : "") + '" aria-hidden="' + (open ? "false" : "true") + '"><div class="xaddr-clip"><div class="xaddr-in"' +
       ">" + body + "</div></div></div>";
   }
@@ -480,8 +492,15 @@
       "</div>";
   }
   var dragging = false;
+  function captureNoteDrafts() {
+    document.querySelectorAll("textarea.xnote").forEach(function (ta) {
+      var id = ta.getAttribute("data-note-for"), v = getVisit(id);
+      if (v && ta.value !== (v.note || "")) noteDrafts[id] = ta.value; else delete noteDrafts[id];
+    });
+  }
   function renderLists() {
     if (dragging) return; // never rebuild the rows under a finger; onEnd re-renders
+    captureNoteDrafts();
     var list = loadVisits(), pend = byStatus(list, "pending"), act = byStatus(list, "active");
     $("pending-list").innerHTML = pend.map(function (v) { return rowHtml(v, false); }).join("");
     $("active-list").innerHTML = act.map(function (v, i) { return rowHtml(v, true, i + 1); }).join("");
@@ -616,7 +635,7 @@
   var activeEl = $("active-list");
   activeEl.addEventListener("pointerdown", function (e) {
     if (e.button !== undefined && e.button !== 0) return;
-    if (e.target.closest(".handle, .rbtn")) return;
+    if (e.target.closest(".handle, .rbtn, textarea, .xa-note")) return;
     var row = e.target.closest(".vrow"); if (!row) return;
     cancelPress();
     pressRow = row; pressX = e.clientX; pressY = e.clientY; row.classList.add("pressing");
@@ -656,14 +675,54 @@
       txt.setAttribute("aria-label", t(open ? "collapseAria" : "expandAria", { name: nm }));
     }
   }
+  function findNoteBox(id) { var l = document.querySelectorAll("textarea.xnote"); for (var i = 0; i < l.length; i++) if (l[i].getAttribute("data-note-for") === id) return l[i]; return null; }
+  function flashSaved(id) {
+    var ta = findNoteBox(id), el = ta && ta.parentNode.querySelector(".xa-saved");
+    if (el) { el.textContent = "\u2713 " + t("noteSaved"); el.classList.add("show"); clearTimeout(el._t); el._t = setTimeout(function () { el.classList.remove("show"); }, 2200); }
+  }
+  // Save one note box to its visit (local, same "note" field as the Client form). Returns true if something changed.
+  function saveNoteBox(ta, quiet) {
+    if (!ta) return false;
+    var id = ta.getAttribute("data-note-for"), val = String(ta.value || "").trim();
+    var list = loadVisits(), v = null;
+    list.forEach(function (x) { if (x.id === id) v = x; });
+    delete noteDrafts[id];
+    if (!v || (v.note || "") === val) return false;
+    v.note = val; v.updated = new Date().toISOString();
+    storeVisits(list);
+    if (editingId === id) F.note.value = val;
+    // refresh the note shown on the collapsed Active row, without rebuilding the lists
+    var row = ta.closest(".vrow");
+    if (row && row.closest("#active-list")) {
+      var sub = row.querySelector(".txt .sub"), old = sub && sub.querySelector(".note");
+      if (old) { if (val) old.textContent = val; else { var prev = old.previousSibling; old.remove(); if (prev && prev.nodeType === 3) prev.remove(); if (!sub.children.length) sub.remove(); } }
+      else if (val) {
+        if (!sub) { sub = document.createElement("div"); sub.className = "sub"; row.querySelector(".txt").appendChild(sub); }
+        else sub.insertAdjacentHTML("beforeend", " \u00b7 ");
+        var sp = document.createElement("span"); sp.className = "note"; sp.textContent = val; sub.appendChild(sp);
+      }
+    }
+    if (!quiet) { flashSaved(id); toast(t("noteSavedToast"), false, 1600); }
+    return true;
+  }
+  function saveAllNoteBoxes(quiet) { var changed = false; document.querySelectorAll("textarea.xnote").forEach(function (ta) { if (saveNoteBox(ta, true)) changed = true; }); if (changed && !quiet) toast(t("noteSavedToast"), false, 1600); return changed; }
+  function noteBoxesDirty() {
+    var l = document.querySelectorAll("textarea.xnote");
+    for (var i = 0; i < l.length; i++) { var v = getVisit(l[i].getAttribute("data-note-for")); if (v && String(l[i].value || "").trim() !== (v.note || "")) return true; }
+    for (var k in noteDrafts) { var w = getVisit(k); if (w && String(noteDrafts[k] || "").trim() !== (w.note || "")) return true; }
+    return false;
+  }
   function toggleRow(row) {
-    var open = !expanded[row.getAttribute("data-id")];
+    var id = row.getAttribute("data-id");
+    var open = !expanded[id];
+    if (!open) saveNoteBox(findNoteBox(id));           // closing the card saves its note
+    else saveAllNoteBoxes(true);                       // opening another card saves any other open note
     setExpanded(row, open);
     if (open && row.closest("#active-list")) focusPin(row.getAttribute("data-id"));
   }
   function onRowClick(e) {
     if (dragging) return;
-    if (e.target.closest(".handle, .rbtn, button, a")) return;
+    if (e.target.closest(".handle, .rbtn, button, a, textarea, label, .xa-note")) return;
     var row = e.target.closest(".vrow"); if (!row) return;
     if (tapStart && tapStart.moved) { tapStart = null; return; }
     tapStart = null;
@@ -675,6 +734,12 @@
     var row = txt.closest(".vrow"); if (!row) return;
     e.preventDefault(); toggleRow(row);
   }
+  // Save on leaving the box, and whenever the app is hidden, closed, or left.
+  document.addEventListener("focusout", function (e) { if (e.target && e.target.classList && e.target.classList.contains("xnote")) saveNoteBox(e.target); });
+  document.addEventListener("input", function (e) { if (e.target && e.target.classList && e.target.classList.contains("xnote")) { var id = e.target.getAttribute("data-note-for"); noteDrafts[id] = e.target.value; } });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") saveAllNoteBoxes(true); });
+  window.addEventListener("pagehide", function () { saveAllNoteBoxes(true); });
+  window.addEventListener("popstate", function () { saveAllNoteBoxes(true); });
   [$("pending-list"), activeEl].forEach(function (list) {
     list.addEventListener("pointerdown", onTapDown);
     list.addEventListener("pointermove", onTapMove);
@@ -706,7 +771,22 @@
   }
   function isAndroid() { return /Android/i.test(navigator.userAgent || ""); }
   function voiceUrl(p) { return isAndroid() ? voiceIntentUrl(p) : voiceWebUrl(p); }
-  function voiceSmsUrl(p) { return isAndroid() ? voiceSmsIntentUrl(p) : voiceSmsWebUrl(p); }
+  // v1.7: the smsto intent aimed at the Voice package fell back to voice.google.com in Chrome on Victor's phone,
+  // and Chrome never hands a fallback URL to an app. voice.google.com is a verified Android App Link for the
+  // Google Voice app (voice.google.com/.well-known/assetlinks.json), so on Android the Google Voice text choice
+  // opens https://voice.google.com/messages directly, which Android can hand to the Voice app, and the number is
+  // copied to the clipboard so it can be pasted into a new message.
+  function voiceSmsAppLink() { return "https://voice.google.com/messages"; }
+  function voiceSmsUrl(p) { return isAndroid() ? voiceSmsAppLink() : voiceSmsWebUrl(p); }
+  function copyText(txt) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(txt);
+    return new Promise(function (res, rej) {
+      try {
+        var ta = document.createElement("textarea"); ta.value = txt; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select(); var ok = document.execCommand("copy"); ta.remove(); ok ? res() : rej(new Error("copy"));
+      } catch (e) { rej(e); }
+    });
+  }
   var callSheet = $("call-sheet"), smsSheet = $("sms-sheet"), backdrop = $("sheet-backdrop");
   function startCall(id) {
     var v = getVisit(id); if (!v) return;
@@ -741,6 +821,19 @@
   backdrop.addEventListener("click", closeSheets);
   ["call-phone", "call-voice"].forEach(function (id) { $(id).addEventListener("click", function () { setTimeout(closeCall, 300); }); });
   ["sms-messages", "sms-voice"].forEach(function (id) { $(id).addEventListener("click", function () { setTimeout(closeSms, 300); }); });
+  $("sms-voice").addEventListener("click", function () {
+    if (!isAndroid()) return;
+    var num = ($("sms-number").textContent || "").trim(); if (!num) return;
+    // Copy synchronously inside the tap, before the browser leaves the page for Voice.
+    var full = e164(num) || num, ok = false;
+    try {
+      var ta = document.createElement("textarea"); ta.value = full; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select(); try { ta.setSelectionRange(0, full.length); } catch (x) {}
+      ok = document.execCommand("copy"); ta.remove();
+    } catch (e) { ok = false; }
+    if (ok) toast(t("numberCopied"), false, 4000);
+    else copyText(full).then(function () { toast(t("numberCopied"), false, 4000); }, function () {});
+  });
 
   /* ---------------- geocoding ----------------
      Pins use, in order: coordinates saved with the visit from an address suggestion, then the per-address cache.
@@ -1346,6 +1439,7 @@
     if (F.client.value.trim() || F.street.value.trim() || F.city.value.trim() || F.zip.value.trim() || F.phone.value.trim() || F.email.value.trim() || F.note.value.trim()) return true;
     if (String(F.state.value || "").trim() && String(F.state.value).trim().toUpperCase() !== DEFAULT_STATE) return true;
     if (dragging) return true;
+    if (noteBoxesDirty()) return true;
     if (menuEl && !menuEl.classList.contains("hidden")) return true;
     var callSheet = $("call-sheet");
     if (callSheet && !callSheet.classList.contains("hidden")) return true;
@@ -1400,7 +1494,7 @@
   window.__rt = {
     t: t, settings: settings, loadVisits: loadVisits, loadQueue: loadQueue, flushSheetQueue: flushSheetQueue, syncVisitToSheet: syncVisitToSheet,
     buildSheetClient: buildSheetClient, buildRouteLinks: buildRouteLinks, backupJson: backupJson, voiceIntentUrl: voiceIntentUrl, voiceWebUrl: voiceWebUrl,
-    telUrl: telUrl, smsUrl: smsUrl, voiceSmsIntentUrl: voiceSmsIntentUrl, voiceSmsWebUrl: voiceSmsWebUrl, voiceSmsUrl: voiceSmsUrl, parsePhoton: parsePhoton, photonUrl: photonUrl, geoSteps: geoSteps, coordsFor: coordsFor, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit,
+    telUrl: telUrl, smsUrl: smsUrl, voiceSmsIntentUrl: voiceSmsIntentUrl, voiceSmsWebUrl: voiceSmsWebUrl, voiceSmsUrl: voiceSmsUrl, parsePhoton: parsePhoton, photonUrl: photonUrl, geoSteps: geoSteps, coordsFor: coordsFor, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit, saveAllNoteBoxes: saveAllNoteBoxes, noteBoxesDirty: noteBoxesDirty,
     hasUnsavedWork: hasUnsavedWork, showUpdateBar: showUpdateBar
   };
 })();

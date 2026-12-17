@@ -124,7 +124,7 @@ async function main() {
   {
     const { ctx, page } = await newPage();
     await shot(page, '01-main-screen.png');
-    check('start screen logo is Routes and the version is v1.6', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.6');
+    check('start screen logo is Routes and the version is v1.7', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.7');
     const title = await page.title();
     check('document title is Routes', title === 'Routes');
 
@@ -418,8 +418,8 @@ async function main() {
   await smsBtn.scrollIntoViewIfNeeded(); await smsBtn.click(); await sleep(300);
   const smsHref = await page.getAttribute('#sms-messages', 'href'), smsVoiceHref = await page.getAttribute('#sms-voice', 'href');
   check('text button shows a chooser with Messages and Google Voice', await page.isVisible('#sms-sheet') && /Messages/.test(await page.textContent('#sms-messages')), `${smsHref} | ${smsVoiceHref}`);
-  check('Messages uses sms:+1… and Google Voice uses an Android smsto intent with web fallback',
-    /^sms:\+1\d{10}$/.test(smsHref) && /^intent:\+1\d{10}#Intent;scheme=smsto;package=com\.google\.android\.apps\.googlevoice;S\.browser_fallback_url=https%3A%2F%2Fvoice\.google\.com%2Fmessages%3FitemId%3Dt\.%252B1\d{10};end$/.test(smsVoiceHref), `${smsHref} | ${smsVoiceHref}`);
+  check('Messages uses sms:+1… and Google Voice (Android) opens the voice.google.com app link directly (v1.7)',
+    /^sms:\+1\d{10}$/.test(smsHref) && smsVoiceHref === 'https://voice.google.com/messages', `${smsHref} | ${smsVoiceHref}`);
   const phoneFlags = await page.evaluate(() => {
     const visits = JSON.parse(localStorage.getItem('route-visits') || '[]');
     return Array.from(document.querySelectorAll('#active-list .vrow')).map(row => {
@@ -782,7 +782,7 @@ async function main() {
       await waitController(page, 12000);
       await sleep(400);
       const before = (await page.textContent('#start-version') || '').trim();
-      check('preview starts at v1.6 before the test bump', before === 'v1.6');
+      check('preview starts at v1.7 before the test bump', before === 'v1.7');
       let loads = 0;
       page.on('load', () => { loads++; });
       bumpTmp('v1.5-next', 'artistry-route-v1-5-next');
@@ -836,7 +836,7 @@ async function main() {
 
     // --- offline navigation still loads ---
     {
-      bumpTmp('v1.6', 'artistry-route-v1-6'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
+      bumpTmp('v1.7', 'artistry-route-v1-7'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
       // Use a fresh cache name already on disk? The TMP app.js may be v1.4-bar. That's fine: install that SW, then go offline and reload.
       const { ctx, page } = await newPage({ sw: true, base: BASE2, init: connInit });
       await waitController(page, 12000);
@@ -1157,6 +1157,227 @@ async function main() {
       await ctx.close();
     }
     check('v1.6 route-button screenshots were written', ['route-buttons-dark.png', 'route-buttons-light.png', 'route-buttons-dark-es.png'].every(f => fs.existsSync(path.join(PREVIEW, f))));
+  }
+
+
+  /* ===== v1.7 preview: bigger card with visit notes, right-thumb track, Google Voice text ===== */
+  {
+    const PREVIEW = process.env.PREVIEW_V17 || '/workspace/artistry-route-preview/v1.7';
+    fs.mkdirSync(PREVIEW, { recursive: true });
+    const visits = [
+      { id: 'n1', name: 'Maria Alvarez', street: '137 Oak St', city: 'Palm Beach Gardens', state: 'FL', zip: '33410', phone: '(561) 555-1001', note: 'Gate code 4412', status: 'active' },
+      { id: 'n2', name: 'Mike Bergeron', street: '67 West Palm Ave', city: 'Lake Worth', state: 'FL', zip: '33467', phone: '5615551002', note: '', status: 'active' },
+      { id: 'n3', name: 'Street Only Sam', street: 'Hood Road', city: 'Palm Beach Gardens', state: 'FL', zip: '33418', phone: '5615551004', note: '', status: 'active' },
+      { id: 'p1', name: 'Pending Paula', street: '250 Lighthouse Dr', city: 'Jupiter', state: 'FL', zip: '33458', phone: '5615551005', note: 'Ring the side bell', status: 'pending' },
+      { id: 'p2', name: 'Pending Pete', street: '12 Palm Way', city: 'Tequesta', state: 'FL', zip: '33469', phone: '', note: '', status: 'pending' },
+      { id: 'a1', name: 'Archived Andy', street: '88 Palm Way', city: 'Jupiter', state: 'FL', zip: '33458', status: 'archived', visited: '2026-12-10', archivedAt: '2026-12-10T15:00:00.000Z' }
+    ];
+    const initFor = (theme, lang = 'en') => ({ fn: ([vs, th, lg]) => { if (!sessionStorage.getItem('seeded17')) { localStorage.setItem('route-visits', JSON.stringify(vs)); sessionStorage.setItem('seeded17', '1'); } localStorage.setItem('route-settings', JSON.stringify({ lang: lg, theme: th })); }, arg: [visits, theme, lang] });
+    const noteOf = async (page, id) => (JSON.parse(await ls(page, 'route-visits')).find(v => v.id === id) || {}).note;
+    const isOpen = (page, id) => page.$eval('.vrow[data-id="' + id + '"] .xaddr', el => el.classList.contains('open') && el.getBoundingClientRect().height > 10);
+    async function tap(page, cdp, sel) {
+      const b = await page.locator(sel).boundingBox();
+      const x = b.x + Math.min(30, b.width / 2), y = b.y + b.height / 2;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await sleep(60);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await sleep(450);
+    }
+    const shotNoToast = async (page, name) => { await page.screenshot({ path: path.join(PREVIEW, name) }); };
+
+    // ---------- notes card, dark ----------
+    {
+      const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, init: initFor('dark') });
+      const cdp = await ctx.newCDPSession(page);
+      await go(page, 'go-planner'); await sleep(2500);
+      await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(300);
+      await tap(page, cdp, '#active-list .vrow[data-id="n1"] b');
+      const ta = page.locator('textarea.xnote[data-note-for="n1"]');
+      check('v1.7: tapping a client opens the bigger card with a notes box prefilled with the existing visit note', (await isOpen(page, 'n1')) && await ta.isVisible() && (await ta.inputValue()) === 'Gate code 4412');
+      const size = await page.evaluate(() => { const box = document.querySelector('.vrow[data-id="n1"] .xaddr-in').getBoundingClientRect(); const row = document.querySelector('.vrow[data-id="n2"]').getBoundingClientRect(); return { h: box.height, rowH: row.height, w: box.width }; });
+      check('v1.7: the open card is bigger than a collapsed row', size.h > size.rowH, JSON.stringify(size));
+      await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(300);
+      await shotNoToast(page, 'notes-card-dark.png');
+
+      // typing in the box does not collapse the card
+      await ta.click(); await page.keyboard.press('End'); await ta.type(' / Try to visit on December 19', { delay: 10 }); await sleep(200);
+      check('v1.7: tapping and typing in the notes box keeps the card open', await isOpen(page, 'n1'));
+      check('v1.7: unsaved typing in an open card counts as busy for auto-update', await page.evaluate(() => window.__rt.hasUnsavedWork()));
+      // tap the name again -> collapse + save
+      await tap(page, cdp, '#active-list .vrow[data-id="n1"] b');
+      const saved1 = await noteOf(page, 'n1');
+      check('v1.7: tapping the name again closes the card and saves the note', !(await isOpen(page, 'n1')) && saved1 === 'Gate code 4412 / Try to visit on December 19', saved1);
+      const rowNote = await page.$eval('.vrow[data-id="n1"] .txt .sub .note', e => e.textContent).catch(() => '');
+      check('v1.7: the saved note shows on the collapsed Active row', rowNote === saved1, rowNote);
+      check('v1.7: after saving, the auto-update busy check is clear again', !(await page.evaluate(() => window.__rt.noteBoxesDirty())));
+      await page.reload(); await sleep(400); await go(page, 'go-planner'); await sleep(800);
+      check('v1.7: the note is still there after reopening the app', (await noteOf(page, 'n1')) === saved1);
+
+      // Saved confirmation visible
+      await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(200);
+      await tap(page, cdp, '#active-list .vrow[data-id="n2"] b');
+      await page.fill('textarea.xnote[data-note-for="n2"]', 'Try to visit on December 19');
+      await tap(page, cdp, '#active-list .vrow[data-id="n2"] b');
+      // reopen to see the Saved mark? it shows on the card that was saved; re-open and blur instead
+      await tap(page, cdp, '#active-list .vrow[data-id="n2"] b');
+      check('v1.7: reopening shows the saved note', (await page.inputValue('textarea.xnote[data-note-for="n2"]')) === 'Try to visit on December 19');
+      await page.click('textarea.xnote[data-note-for="n2"]'); await page.keyboard.type(' afternoon', { delay: 10 });
+      await page.$eval('textarea.xnote[data-note-for="n2"]', el => el.blur()); await sleep(250);
+      const mark = await page.$eval('.vrow[data-id="n2"] .xa-saved', e => ({ text: e.textContent, shown: e.classList.contains('show') }));
+      check('v1.7: leaving the notes box (blur) saves and shows "Saved"', (await noteOf(page, 'n2')) === 'Try to visit on December 19 afternoon' && mark.shown && /Saved/.test(mark.text), JSON.stringify(mark));
+      await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(200);
+      await shotNoToast(page, 'notes-saved-dark.png');
+
+      // switching to another card saves the previous one
+      await page.fill('textarea.xnote[data-note-for="n2"]', 'Note B');
+      await tap(page, cdp, '#active-list .vrow[data-id="n3"] b');
+      check('v1.7: opening another card saves the note typed in the previous card', (await noteOf(page, 'n2')) === 'Note B' && (await isOpen(page, 'n3')));
+
+      // pagehide / hidden saves
+      await page.fill('textarea.xnote[data-note-for="n3"]', 'Note C');
+      await page.evaluate(() => window.dispatchEvent(new Event('pagehide'))); await sleep(150);
+      check('v1.7: pagehide saves an open note', (await noteOf(page, 'n3')) === 'Note C');
+
+      // navigation saves
+      await page.fill('textarea.xnote[data-note-for="n3"]', 'Note D');
+      await page.click('#view-archive-btn'); await sleep(500);
+      check('v1.7: navigating to the Archive saves an open note', (await noteOf(page, 'n3')) === 'Note D', await noteOf(page, 'n3'));
+      await page.goBack(); await sleep(500);
+
+      // long-press on the notes box does not archive
+      await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(200);
+      const tb = await page.locator('textarea.xnote[data-note-for="n3"]').boundingBox();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tb.x + 30, y: tb.y + 20 }] });
+      await sleep(800);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(300);
+      check('v1.7: press and hold inside the notes box does not open Archive', !(await page.isVisible('#menu')));
+      // long-press on the name still archives
+      const nb = await page.locator('#active-list .vrow[data-id="n3"] b').boundingBox();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: nb.x + 10, y: nb.y + nb.height / 2 }] });
+      await sleep(800);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(300);
+      const lp = await page.$$eval('#menu:not(.hidden) button', e => e.map(x => x.textContent));
+      check('v1.7: long-press on the name still shows Archive', lp.join() === 'Archive', lp.join(','));
+      await page.keyboard.press('Escape'); await page.mouse.click(5, 400); await sleep(200);
+
+      // Pending rows: notes box too
+      await page.evaluate(() => document.getElementById('pending-section').scrollIntoView({ block: 'start' })); await sleep(200);
+      await tap(page, cdp, '#pending-list .vrow[data-id="p1"] b');
+      const pta = page.locator('textarea.xnote[data-note-for="p1"]');
+      check('v1.7: Pending card opens with its notes box prefilled', (await isOpen(page, 'p1')) && (await pta.inputValue()) === 'Ring the side bell');
+      await pta.fill('Ring the side bell, dog in yard');
+      await tap(page, cdp, '#pending-list .vrow[data-id="p1"] b');
+      check('v1.7: closing a Pending card saves its note', !(await isOpen(page, 'p1')) && (await noteOf(page, 'p1')) === 'Ring the side bell, dog in yard', await noteOf(page, 'p1'));
+
+      // drag still works with cards
+      await page.evaluate(() => document.getElementById('pending-section').scrollIntoView({ block: 'start' })); await sleep(200);
+      const act0 = await page.$$eval('#active-list .vrow', r => r.length);
+      const h = await page.locator('#pending-list .vrow[data-id="p2"] .handle').boundingBox();
+      const t = await page.locator('#active-list').boundingBox();
+      const hx = h.x + h.width / 2, hy = h.y + h.height / 2;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: hx, y: hy }] });
+      for (let i = 1; i <= 16; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: hx, y: hy + (t.y + 10 - hy) * i / 16 }] }); await sleep(30); }
+      await sleep(150);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(600);
+      check('v1.7: drag from Pending into Active still works', (await page.$$eval('#active-list .vrow', r => r.length)) === act0 + 1);
+
+      // note stays with the visit into the Archive
+      await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(200);
+      await page.click('#active-list .vrow[data-id="n2"] [data-menu]'); await page.click('#menu button:has-text("Archive")'); await sleep(400);
+      await page.click('#view-archive-btn'); await sleep(500);
+      const archTxt = await page.textContent('#archive-list');
+      check('v1.7: the visit note travels with the visit to the Archive', /Note B/.test(archTxt));
+      const ups = sheetLog.filter(x => x.action === 'upsert');
+      check('v1.7: visit notes are not written to the client sheet', ups.every(x => !x.client || x.client.notes === undefined), `${ups.length} upserts`);
+      await ctx.close();
+    }
+
+    // ---------- notes card, light + gutter screenshots; gutter checks at 360 / 390 / 412 ----------
+    {
+      const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, init: initFor('light') });
+      const cdp = await ctx.newCDPSession(page);
+      await go(page, 'go-planner'); await sleep(2500);
+      await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(300);
+      await tap(page, cdp, '#active-list .vrow[data-id="n1"] b');
+      await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(300);
+      await shotNoToast(page, 'notes-card-light.png');
+      await page.click('textarea.xnote[data-note-for="n1"]'); await page.keyboard.press('End'); await page.keyboard.type(' / Dec 19', { delay: 10 });
+      await page.$eval('textarea.xnote[data-note-for="n1"]', el => el.blur()); await sleep(250);
+      await shotNoToast(page, 'notes-saved-light.png');
+      await tap(page, cdp, '#active-list .vrow[data-id="n1"] b');
+      await page.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
+      await shotNoToast(page, 'gutter-planner-light.png');
+      await home(page); await sleep(400);
+      await shotNoToast(page, 'gutter-home-light.png');
+      await ctx.close();
+    }
+    {
+      const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, init: initFor('dark') });
+      await sleep(300);
+      await shotNoToast(page, 'gutter-home-dark.png');
+      await go(page, 'go-planner'); await sleep(2500);
+      await page.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
+      await shotNoToast(page, 'gutter-planner-dark.png');
+      await page.evaluate(() => document.getElementById('route-btn').scrollIntoView({ block: 'center' })); await sleep(300);
+      await shotNoToast(page, 'gutter-planner-bottom-dark.png');
+      await ctx.close();
+    }
+    for (const w of [360, 390, 412]) {
+      const { ctx, page } = await newPage({ viewport: { width: w, height: 844 }, deviceScaleFactor: 2, init: initFor('dark') });
+      // start screen: nothing tappable in the right strip
+      const startHit = await page.evaluate(() => {
+        const bad = [];
+        for (let y = 10; y < innerHeight; y += 20) { const el = document.elementFromPoint(innerWidth - 15, y); if (el && el.closest('button, a, input, textarea, select')) bad.push(el.tagName); }
+        const btns = Array.from(document.querySelectorAll('#start .big, #start .gear')).map(b => b.getBoundingClientRect());
+        return { bad, maxRight: Math.max(...btns.map(r => r.right)), limit: innerWidth - 30, minW: Math.min(...btns.map(r => r.width)) };
+      });
+      check(`v1.7 ${w}px start screen: right 30px strip has nothing tappable and buttons end before it`, startHit.bad.length === 0 && startHit.maxRight <= startHit.limit + 0.5, JSON.stringify(startHit));
+      await go(page, 'go-planner'); await sleep(2500);
+      const g = await page.evaluate(() => {
+        const limit = innerWidth - 30, bad = [], tooFar = [];
+        for (let y = 5; y < innerHeight; y += 12) {
+          const el = document.elementFromPoint(innerWidth - 15, y);
+          if (el && (el.closest('button, a, input, textarea, select, .handle, .leaflet-container') )) bad.push((el.className || el.tagName) + '@' + y);
+        }
+        document.querySelectorAll('#view-planner button, #view-planner input, #view-planner .handle, #view-planner a, #map, header button').forEach(el => {
+          const r = el.getBoundingClientRect(); if (r.width && r.right > limit + 0.5) tooFar.push((el.id || el.className) + ':' + Math.round(r.right));
+        });
+        const handles = Array.from(document.querySelectorAll('.vrow .handle')).map(h => Math.round(h.getBoundingClientRect().width));
+        const cards = Array.from(document.querySelectorAll('#view-planner .s')).map(c => Math.round(c.getBoundingClientRect().right));
+        const rows = Array.from(document.querySelectorAll('#active-list .vrow')).map(r => { const b = s => { const e = r.querySelector(s); return e ? e.getBoundingClientRect() : null; }; const t = b('.txt'); return { txt: Math.round(t.width), h: Math.round(r.getBoundingClientRect().height) }; });
+        return { bad, tooFar, handles, cards, rows, padRight: getComputedStyle(document.body).paddingRight, scrollW: document.documentElement.scrollWidth, vw: innerWidth, mapRight: Math.round(document.getElementById('map').getBoundingClientRect().right), limit };
+      });
+      check(`v1.7 ${w}px planner: right strip (30px) has no tappable elements, including the map`, g.bad.length === 0 && g.padRight === '30px', JSON.stringify({ bad: g.bad, padRight: g.padRight }));
+      check(`v1.7 ${w}px planner: buttons, fields, handles, map and cards all end before the strip; no sideways scroll`, g.tooFar.length === 0 && g.mapRight <= g.limit + 0.5 && g.scrollW <= g.vw, JSON.stringify({ tooFar: g.tooFar, mapRight: g.mapRight, limit: g.limit, scrollW: g.scrollW }));
+      check(`v1.7 ${w}px planner: drag handles stay wide enough (>=44px) and the name area is not cramped`, g.handles.every(x => x >= 44) && g.rows.every(r => r.txt >= 44), JSON.stringify({ handles: g.handles, rows: g.rows }));
+      await home(page); await go(page, 'go-settings'); await sleep(300);
+      const st = await page.evaluate(() => { const limit = innerWidth - 30; return Array.from(document.querySelectorAll('#view-settings input, #view-settings button')).map(e => e.getBoundingClientRect().right).filter(r => r > limit + 0.5).length; });
+      await home(page); await go(page, 'go-archive'); await sleep(300);
+      const ar = await page.evaluate(() => { const limit = innerWidth - 30; return Array.from(document.querySelectorAll('#view-archive input, #view-archive button')).map(e => e.getBoundingClientRect().right).filter(r => r > limit + 0.5).length; });
+      check(`v1.7 ${w}px Settings and Archive: controls end before the right strip`, st === 0 && ar === 0, `settings=${st} archive=${ar}`);
+      await ctx.close();
+    }
+
+    // ---------- Google Voice text ----------
+    {
+      const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, init: initFor('dark') });
+      await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://127.0.0.1:8820' }).catch(() => {});
+      await ctx.route('https://voice.google.com/**', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>voice stub</p>' }));
+      await go(page, 'go-planner'); await sleep(1500);
+      const urls = await page.evaluate(() => ({ sms: window.__rt.voiceSmsUrl('(561) 555-1001'), intent: window.__rt.voiceSmsIntentUrl('(561) 555-1001'), call: window.__rt.voiceIntentUrl ? window.__rt.voiceIntentUrl('(561) 555-1001') : null }));
+      check('v1.7: on Android the Google Voice text link is the voice.google.com app link, not an smsto intent with a browser fallback', urls.sms === 'https://voice.google.com/messages', JSON.stringify(urls));
+      await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(200);
+      await page.click('#active-list .vrow[data-id="n1"] [data-sms]'); await sleep(300);
+      const href = await page.getAttribute('#sms-voice', 'href');
+      check('v1.7: the Google Voice choice in the text chooser points to https://voice.google.com/messages', href === 'https://voice.google.com/messages', href);
+      await shotNoToast(page, 'text-chooser-dark.png');
+      await page.click('#sms-voice'); await sleep(800);
+      await page.goBack().catch(() => {}); await sleep(500);
+      const clip = await page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
+      check('v1.7: choosing Google Voice copies the number to the clipboard', clip === '+15615551001', `clip=${clip}`);
+      await ctx.close();
+    }
+    check('v1.7 screenshots were written', ['notes-card-dark.png', 'notes-card-light.png', 'notes-saved-dark.png', 'notes-saved-light.png', 'gutter-planner-dark.png', 'gutter-planner-light.png'].every(f => fs.existsSync(path.join(PREVIEW, f))));
   }
 
   await browser.close(); server.kill();

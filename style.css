@@ -641,3 +641,42 @@ body.light .vrow .xa-pin.exact { color: var(--accent); }
 /* v1.6: View Archive under Create Route (secondary / outline) */
 #view-archive-btn { width: 100%; margin-top: 10px; border-color: var(--accent-2); color: var(--btn-text); }
 body.light #view-archive-btn { border-color: var(--accent); color: var(--accent); }
+
+/* v1.7: bigger expanded card with the visit-note box */
+.vrow .xaddr-in { padding: 12px 12px 12px; }
+.vrow.expanded .xaddr-in { background: rgba(232,195,122,.10); }
+body.light .vrow.expanded .xaddr-in { background: rgba(154,107,18,.08); }
+.vrow .xa-street { font-size: 17px; }
+.vrow .xa-city { font-size: 15.5px; }
+.vrow .xa-note { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--card-border); }
+.vrow .xa-note-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.vrow .xa-note label { font-size: 13px; font-weight: 700; color: var(--label); text-transform: uppercase; letter-spacing: .04em; }
+.vrow .xa-saved { font-size: 13px; font-weight: 700; color: var(--gold); opacity: 0; transition: opacity .25s ease; }
+.vrow .xa-saved.show { opacity: 1; }
+.vrow textarea.xnote {
+  display: block; width: 100%; min-height: 84px; resize: vertical; box-sizing: border-box;
+  padding: 10px 12px; border-radius: 10px; border: 1.5px solid var(--btn-border);
+  background: var(--card); color: var(--field-text); font: inherit; font-size: 15px; line-height: 1.4;
+  user-select: text; -webkit-user-select: text; touch-action: auto;
+}
+.vrow textarea.xnote:focus { outline: none; border-color: var(--accent-2); }
+.vrow textarea.xnote::placeholder { color: var(--placeholder); }
+.vrow .xa-note-hint { font-size: 12px; color: var(--muted-text); margin-top: 5px; line-height: 1.3; }
+
+/* v1.7: right-thumb track. A 30px strip down the right edge with nothing tappable, so the thumb can scroll there. */
+:root { --thumb-track: 30px; }
+body { padding-right: var(--thumb-track); }
+body::after {
+  content: ""; position: fixed; top: 0; bottom: 0; right: calc(var(--thumb-track) / 2); width: 2px;
+  margin-right: -1px; background: rgba(232,195,122,.16); pointer-events: none; z-index: 90;
+}
+body.light::after { background: rgba(53,94,59,.18); }
+#start { padding-right: var(--thumb-track); }
+/* v1.7: on narrow phones, tighten the visit-row buttons a little so the name keeps room next to the right-thumb track */
+@media (max-width: 430px) {
+  .s { margin-left: 8px; margin-right: 8px; padding-left: 10px; padding-right: 10px; }
+  .vrow { padding-left: 6px; }
+  .vrow .rbtn { flex-basis: 40px; }
+  .vrow .handle { flex-basis: 44px; }
+  .vrow .num { margin-right: 4px; }
+}
