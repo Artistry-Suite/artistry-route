@@ -124,7 +124,7 @@ async function main() {
   {
     const { ctx, page } = await newPage();
     await shot(page, '01-main-screen.png');
-    check('start screen logo is Routes and the version is v1.7', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.7');
+    check('start screen logo is Routes and the version is v1.8', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.8');
     const title = await page.title();
     check('document title is Routes', title === 'Routes');
 
@@ -418,8 +418,8 @@ async function main() {
   await smsBtn.scrollIntoViewIfNeeded(); await smsBtn.click(); await sleep(300);
   const smsHref = await page.getAttribute('#sms-messages', 'href'), smsVoiceHref = await page.getAttribute('#sms-voice', 'href');
   check('text button shows a chooser with Messages and Google Voice', await page.isVisible('#sms-sheet') && /Messages/.test(await page.textContent('#sms-messages')), `${smsHref} | ${smsVoiceHref}`);
-  check('Messages uses sms:+1… and Google Voice (Android) opens the voice.google.com app link directly (v1.7)',
-    /^sms:\+1\d{10}$/.test(smsHref) && smsVoiceHref === 'https://voice.google.com/messages', `${smsHref} | ${smsVoiceHref}`);
+  check('Messages uses sms:+1… and Google Voice (Android) opens the Voice app via the /mobileapp/open intent (v1.8)',
+    /^sms:\+1\d{10}$/.test(smsHref) && smsVoiceHref === 'intent://voice.google.com/mobileapp/open#Intent;scheme=https;action=android.intent.action.VIEW;package=com.google.android.apps.googlevoice;S.browser_fallback_url=https%3A%2F%2Fvoice.google.com%2Fmobileapp%2Fopen;end', `${smsHref} | ${smsVoiceHref}`);
   const phoneFlags = await page.evaluate(() => {
     const visits = JSON.parse(localStorage.getItem('route-visits') || '[]');
     return Array.from(document.querySelectorAll('#active-list .vrow')).map(row => {
@@ -782,7 +782,7 @@ async function main() {
       await waitController(page, 12000);
       await sleep(400);
       const before = (await page.textContent('#start-version') || '').trim();
-      check('preview starts at v1.7 before the test bump', before === 'v1.7');
+      check('preview starts at v1.8 before the test bump', before === 'v1.8');
       let loads = 0;
       page.on('load', () => { loads++; });
       bumpTmp('v1.5-next', 'artistry-route-v1-5-next');
@@ -836,7 +836,7 @@ async function main() {
 
     // --- offline navigation still loads ---
     {
-      bumpTmp('v1.7', 'artistry-route-v1-7'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
+      bumpTmp('v1.8', 'artistry-route-v1-8'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
       // Use a fresh cache name already on disk? The TMP app.js may be v1.4-bar. That's fine: install that SW, then go offline and reload.
       const { ctx, page } = await newPage({ sw: true, base: BASE2, init: connInit });
       await waitController(page, 12000);
@@ -1365,11 +1365,11 @@ async function main() {
       await ctx.route('https://voice.google.com/**', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>voice stub</p>' }));
       await go(page, 'go-planner'); await sleep(1500);
       const urls = await page.evaluate(() => ({ sms: window.__rt.voiceSmsUrl('(561) 555-1001'), intent: window.__rt.voiceSmsIntentUrl('(561) 555-1001'), call: window.__rt.voiceIntentUrl ? window.__rt.voiceIntentUrl('(561) 555-1001') : null }));
-      check('v1.7: on Android the Google Voice text link is the voice.google.com app link, not an smsto intent with a browser fallback', urls.sms === 'https://voice.google.com/messages', JSON.stringify(urls));
+      check('v1.8: on Android the Google Voice text link is an intent aimed at the Voice app for /mobileapp/open, not /messages or smsto', urls.sms === 'intent://voice.google.com/mobileapp/open#Intent;scheme=https;action=android.intent.action.VIEW;package=com.google.android.apps.googlevoice;S.browser_fallback_url=https%3A%2F%2Fvoice.google.com%2Fmobileapp%2Fopen;end', JSON.stringify(urls));
       await page.evaluate(() => document.getElementById('active-section').scrollIntoView({ block: 'start' })); await sleep(200);
       await page.click('#active-list .vrow[data-id="n1"] [data-sms]'); await sleep(300);
       const href = await page.getAttribute('#sms-voice', 'href');
-      check('v1.7: the Google Voice choice in the text chooser points to https://voice.google.com/messages', href === 'https://voice.google.com/messages', href);
+      check('v1.7: the Google Voice choice in the text chooser points to the Voice app /mobileapp/open intent (v1.8)', href === 'intent://voice.google.com/mobileapp/open#Intent;scheme=https;action=android.intent.action.VIEW;package=com.google.android.apps.googlevoice;S.browser_fallback_url=https%3A%2F%2Fvoice.google.com%2Fmobileapp%2Fopen;end', href);
       await shotNoToast(page, 'text-chooser-dark.png');
       await page.click('#sms-voice'); await sleep(800);
       await page.goBack().catch(() => {}); await sleep(500);

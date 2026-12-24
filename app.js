@@ -1,7 +1,7 @@
 /* Artistry Route — plan site visits: client list, Pending / Active visits, map, Google Maps route */
 (function () {
   "use strict";
-  var APP_VERSION = "v1.7";
+  var APP_VERSION = "v1.8";
   var APP_NAME = "Route";                       // addedBy / updatedBy on every sheet write
   var SETTINGS_KEY = "route-settings";
   var SUITE_CONN_KEY = "artistry-suite-connection"; // shared with the other Artistry apps on this origin
@@ -771,13 +771,20 @@
   }
   function isAndroid() { return /Android/i.test(navigator.userAgent || ""); }
   function voiceUrl(p) { return isAndroid() ? voiceIntentUrl(p) : voiceWebUrl(p); }
-  // v1.7: the smsto intent aimed at the Voice package fell back to voice.google.com in Chrome on Victor's phone,
-  // and Chrome never hands a fallback URL to an app. voice.google.com is a verified Android App Link for the
-  // Google Voice app (voice.google.com/.well-known/assetlinks.json), so on Android the Google Voice text choice
-  // opens https://voice.google.com/messages directly, which Android can hand to the Voice app, and the number is
-  // copied to the clipboard so it can be pasted into a new message.
-  function voiceSmsAppLink() { return "https://voice.google.com/messages"; }
-  function voiceSmsUrl(p) { return isAndroid() ? voiceSmsAppLink() : voiceSmsWebUrl(p); }
+  // v1.8: Victor's phone still opened v1.7's https://voice.google.com/messages in Chrome.
+  // The Google Voice app (checked in version 2026.12.13) only lets a browser open it for:
+  //   tel: links (DIAL/VIEW, BROWSABLE)            -> why the Google Voice call button opens the app
+  //   https://voice.google.com/calls and /u/*/calls (verified app link)
+  //   https://voice.google.com/mobileapp/open      (verified app link, opens the app)
+  // It has no filter for /messages, sms: or smsto:, so those stay in the browser.
+  // Texting now uses an intent: link aimed at the Voice package for /mobileapp/open, the same intent:
+  // mechanism the working call button uses, and still copies the number so it can be pasted in Voice.
+  function voiceOpenAppUrl() { return "https://voice.google.com/mobileapp/open"; }
+  function voiceSmsIntentUrlV18() {
+    return "intent://voice.google.com/mobileapp/open#Intent;scheme=https;action=android.intent.action.VIEW;package=" + VOICE_PKG +
+      ";S.browser_fallback_url=" + encodeURIComponent(voiceOpenAppUrl()) + ";end";
+  }
+  function voiceSmsUrl(p) { return isAndroid() ? voiceSmsIntentUrlV18() : voiceSmsWebUrl(p); }
   function copyText(txt) {
     if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(txt);
     return new Promise(function (res, rej) {
@@ -1494,7 +1501,7 @@
   window.__rt = {
     t: t, settings: settings, loadVisits: loadVisits, loadQueue: loadQueue, flushSheetQueue: flushSheetQueue, syncVisitToSheet: syncVisitToSheet,
     buildSheetClient: buildSheetClient, buildRouteLinks: buildRouteLinks, backupJson: backupJson, voiceIntentUrl: voiceIntentUrl, voiceWebUrl: voiceWebUrl,
-    telUrl: telUrl, smsUrl: smsUrl, voiceSmsIntentUrl: voiceSmsIntentUrl, voiceSmsWebUrl: voiceSmsWebUrl, voiceSmsUrl: voiceSmsUrl, parsePhoton: parsePhoton, photonUrl: photonUrl, geoSteps: geoSteps, coordsFor: coordsFor, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit, saveAllNoteBoxes: saveAllNoteBoxes, noteBoxesDirty: noteBoxesDirty,
+    telUrl: telUrl, smsUrl: smsUrl, voiceSmsIntentUrl: voiceSmsIntentUrl, voiceSmsWebUrl: voiceSmsWebUrl, voiceSmsUrl: voiceSmsUrl, voiceSmsIntentUrlV18: voiceSmsIntentUrlV18, voiceOpenAppUrl: voiceOpenAppUrl, parsePhoton: parsePhoton, photonUrl: photonUrl, geoSteps: geoSteps, coordsFor: coordsFor, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit, saveAllNoteBoxes: saveAllNoteBoxes, noteBoxesDirty: noteBoxesDirty,
     hasUnsavedWork: hasUnsavedWork, showUpdateBar: showUpdateBar
   };
 })();
