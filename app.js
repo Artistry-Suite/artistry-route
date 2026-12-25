@@ -1,7 +1,7 @@
 /* Artistry Route — plan site visits: client list, Pending / Active visits, map, Google Maps route */
 (function () {
   "use strict";
-  var APP_VERSION = "v1.8";
+  var APP_VERSION = "v1.9";
   var APP_NAME = "Route";                       // addedBy / updatedBy on every sheet write
   var SETTINGS_KEY = "route-settings";
   var SUITE_CONN_KEY = "artistry-suite-connection"; // shared with the other Artistry apps on this origin
@@ -82,7 +82,23 @@
       sheetShared: "Shared with other Artistry apps on this device",
       sheetUrl: "Connection URL", sheetKey: "Private key", sheetKeyPh: "Paste your key", testConn: "Test connection",
       testing: "Testing…", testNeed: "Enter the URL and the key first.", testOk: "Connected. Found {n} clients.", testOkNoList: "Connected.",
-      testBadKey: "The URL answered but rejected the key. Check the key.", testFail: "Couldn't connect. Check the URL, your internet, and that the script is deployed for Anyone."
+      testBadKey: "The URL answered but rejected the key. Check the key.", testFail: "Couldn't connect. Check the URL, your internet, and that the script is deployed for Anyone.",
+      archiveAllActive: "Archive All Active", archiveAllPending: "Archive All Pending",
+      confirmArchiveAllActive: "Archive all {n} Active visits?", confirmArchiveAllPending: "Archive all {n} Pending visits?",
+      archivedAllActive: "Archived {n} active visits", archivedAllPending: "Archived {n} pending visits",
+      archiveAllNoneActive: "There are no Active visits to archive.", archiveAllNonePending: "There are no Pending visits to archive.",
+      saveToCloud: "Save to Cloud", loadCloudVisits: "Load Cloud Visits", syncFromCloud: "Sync from Cloud",
+      cloudSaving: "Saving to cloud…", cloudLoading: "Loading from cloud…",
+      cloudSaved: "Saved to cloud · {p} pending, {a} active, {r} archived",
+      cloudNeedSetup: "The cloud isn't connected yet. Go to Settings > Client list connection and enter the URL and key.",
+      cloudBadKey: "The sheet rejected the key. Check Settings > Client list connection.",
+      cloudOffline: "Couldn't reach the cloud. Check your internet connection and try again.",
+      cloudNeedsUpdate: "The sheet script needs the v1.9 update before cloud visits can be saved or loaded.",
+      cloudError: "The cloud couldn't finish that. Please try again.",
+      cloudNothing: "The cloud has no saved Pending or Active visits yet. Nothing was changed.",
+      confirmLoadCloud: "Load {p} pending and {a} active visits from the cloud (saved {when})? This replaces your current Pending and Active lists on this device. Your Archive stays untouched.",
+      cloudLoaded: "Loaded from cloud · {p} pending, {a} active",
+      cloudUnknownTime: "at an unknown time"
     },
     es: {
       home: "Inicio", hub: "Central", muteAria: "Silenciar sonidos", unmuteAria: "Activar sonidos",
@@ -149,7 +165,23 @@
       sheetShared: "Compartida con las otras aplicaciones Artistry en este dispositivo",
       sheetUrl: "URL de conexión", sheetKey: "Clave privada", sheetKeyPh: "Pegue su clave", testConn: "Probar conexión",
       testing: "Probando…", testNeed: "Primero ingrese la URL y la clave.", testOk: "Conectado. Se encontraron {n} clientes.", testOkNoList: "Conectado.",
-      testBadKey: "La URL respondió pero rechazó la clave. Revise la clave.", testFail: "No se pudo conectar. Revise la URL, su internet y que el script esté publicado para Cualquier persona."
+      testBadKey: "La URL respondió pero rechazó la clave. Revise la clave.", testFail: "No se pudo conectar. Revise la URL, su internet y que el script esté publicado para Cualquier persona.",
+      archiveAllActive: "Archivar Todas las Activas", archiveAllPending: "Archivar Todas las Pendientes",
+      confirmArchiveAllActive: "¿Archivar las {n} visitas activas?", confirmArchiveAllPending: "¿Archivar las {n} visitas pendientes?",
+      archivedAllActive: "Se archivaron {n} visitas activas", archivedAllPending: "Se archivaron {n} visitas pendientes",
+      archiveAllNoneActive: "No hay visitas activas para archivar.", archiveAllNonePending: "No hay visitas pendientes para archivar.",
+      saveToCloud: "Guardar en la Nube", loadCloudVisits: "Cargar Visitas de la Nube", syncFromCloud: "Sincronizar desde la Nube",
+      cloudSaving: "Guardando en la nube…", cloudLoading: "Cargando desde la nube…",
+      cloudSaved: "Guardado en la nube · {p} pendientes, {a} activas, {r} archivadas",
+      cloudNeedSetup: "La nube aún no está conectada. Vaya a Ajustes > Conexión de la lista de clientes e ingrese la URL y la clave.",
+      cloudBadKey: "La hoja rechazó la clave. Revise Ajustes > Conexión de la lista de clientes.",
+      cloudOffline: "No se pudo conectar con la nube. Revise su conexión a internet e intente de nuevo.",
+      cloudNeedsUpdate: "El script de la hoja necesita la actualización v1.9 antes de poder guardar o cargar visitas en la nube.",
+      cloudError: "La nube no pudo completar la operación. Intente de nuevo.",
+      cloudNothing: "La nube todavía no tiene visitas pendientes ni activas guardadas. No se cambió nada.",
+      confirmLoadCloud: "¿Cargar {p} pendientes y {a} activas desde la nube (guardadas {when})? Esto reemplaza sus listas actuales de Pendientes y Activas en este dispositivo. Su Archivo no se toca.",
+      cloudLoaded: "Cargado desde la nube · {p} pendientes, {a} activas",
+      cloudUnknownTime: "en un momento desconocido"
     }
   };
 
@@ -511,6 +543,7 @@
     act.forEach(function (v) { ensureGeocode(v, true); });
     pend.forEach(function (v) { ensureGeocode(v, false); }); // pending visits get located too, so their pin is ready when dragged in
     updateMap();
+    updateArchiveAllButtons();
   }
   // Rebuild statuses + order from what's on screen after a drag.
   function syncFromDom() {
@@ -1498,10 +1531,150 @@
     });
   }
   // test hooks (no secrets exposed beyond what's already on this device)
+
+  /* ---------------- v1.9: Archive All + cloud visits ---------------- */
+  function archiveAll(status) {
+    saveAllNoteBoxes(true);
+    var n = byStatus(loadVisits(), status).length;
+    var act = status === "active";
+    if (!n) { toast(t(act ? "archiveAllNoneActive" : "archiveAllNonePending"), true); return 0; }
+    if (!window.confirm(t(act ? "confirmArchiveAllActive" : "confirmArchiveAllPending", { n: n }))) return 0;
+    saveAllNoteBoxes(true);
+    var list = loadVisits(), now = new Date().toISOString(), today = todayNY(), moved = [], rest = [];
+    list.forEach(function (v) {
+      if (v.status === status) { v.status = "archived"; v.visited = today; v.archivedAt = now; v.updated = now; moved.push(v); }
+      else rest.push(v);
+    });
+    storeVisits(rest.concat(moved));
+    clearRouteLinks();
+    playSound("coin");
+    renderLists();
+    toast(t(act ? "archivedAllActive" : "archivedAllPending", { n: moved.length }));
+    return moved.length;
+  }
+  function updateArchiveAllButtons() {
+    var list = loadVisits();
+    [["archive-all-active", "active"], ["archive-all-pending", "pending"]].forEach(function (p) {
+      var b = $(p[0]); if (b) b.disabled = byStatus(list, p[1]).length === 0;
+    });
+  }
+  $("archive-all-active").addEventListener("click", function () { archiveAll("active"); });
+  $("archive-all-pending").addEventListener("click", function () { archiveAll("pending"); });
+
+  function cloudStatus(msg, kind) { var el = $("cloud-status"); if (!el) return; el.textContent = msg || ""; el.className = "hint" + (kind ? " " + kind : ""); }
+  function cloudErrorMessage(err) {
+    var m = err && err.message || "";
+    if (m === "unauthorized") return t("cloudBadKey");
+    if (m === "unknown action") return t("cloudNeedsUpdate");
+    if (m === "not-configured" || m === "bad-url") return t("cloudNeedSetup");
+    if (/^http-/.test(m) || m === "bad-response") return t("cloudError");
+    return t("cloudOffline");
+  }
+  function cloudUrl() {
+    if (!sheetConfigured()) throw new Error("not-configured");
+    try { return new URL(conn.url.trim()); } catch (e) { throw new Error("bad-url"); }
+  }
+  function cloudJson(r) {
+    if (!r.ok) throw new Error("http-" + r.status);
+    return r.text().then(function (txt) {
+      var j; try { j = JSON.parse(txt); } catch (e) { throw new Error("bad-response"); }
+      if (!j || j.ok !== true) throw new Error(j && j.error ? String(j.error) : "bad-response");
+      return j;
+    });
+  }
+  function cloudVisitsForSave() {
+    return loadVisits().filter(function (v) { return v && ["pending", "active", "archived"].indexOf(v.status) >= 0; }).map(function (v) {
+      var c = Object.assign({}, v); delete c.key; delete c.sheetKey; return c;
+    });
+  }
+  var cloudBusy = false;
+  function setCloudBusy(on) {
+    cloudBusy = on;
+    ["cloud-save-btn", "cloud-load-btn", "go-sync"].forEach(function (id) { var b = $(id); if (b) b.disabled = on; });
+  }
+  function saveToCloud() {
+    if (cloudBusy) return Promise.resolve(false);
+    saveAllNoteBoxes(true);
+    var u;
+    try { u = cloudUrl(); } catch (e) { var m0 = cloudErrorMessage(e); cloudStatus(m0, "warn"); toast(m0, true, 4500); return Promise.resolve(false); }
+    var visits = cloudVisitsForSave();
+    var body = JSON.stringify({ action: "saveRouteVisits", key: conn.key.trim(), savedBy: APP_NAME, savedAt: new Date().toISOString(), visits: visits });
+    setCloudBusy(true); cloudStatus(t("cloudSaving"));
+    return fetch(u.toString(), { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: body, redirect: "follow", cache: "no-store" })
+      .then(cloudJson)
+      .then(function (j) {
+        var c = j.counts || {};
+        var p = c.pending != null ? c.pending : visits.filter(function (v) { return v.status === "pending"; }).length;
+        var a = c.active != null ? c.active : visits.filter(function (v) { return v.status === "active"; }).length;
+        var r = c.archived != null ? c.archived : visits.filter(function (v) { return v.status === "archived"; }).length;
+        var msg = t("cloudSaved", { p: p, a: a, r: r });
+        cloudStatus(msg); toast(msg, false, 4000); playSound("coin");
+        return true;
+      }, function (err) { var m = cloudErrorMessage(err); cloudStatus(m, "warn"); toast(m, true, 5000); return false; })
+      .then(function (ok) { setCloudBusy(false); return ok; });
+  }
+  function cloudWhen(iso) {
+    var d = iso ? new Date(iso) : null;
+    if (!d || isNaN(d.getTime())) return t("cloudUnknownTime");
+    try {
+      return d.toLocaleString(settings.lang === "es" ? "es-US" : "en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) + " ET";
+    } catch (e) { return d.toISOString(); }
+  }
+  function applyCloudVisits(cloud) {
+    saveAllNoteBoxes(true);
+    var local = loadVisits();
+    var archived = local.filter(function (v) { return v.status === "archived"; });
+    var taken = {}; archived.forEach(function (v) { taken[v.id] = 1; });
+    var pend = [], act = [];
+    cloud.forEach(function (v) {
+      if (!v || typeof v !== "object") return;
+      var c = Object.assign({}, v); delete c.key; delete c.sheetKey;
+      if (!c.id || taken[c.id]) c.id = newId();
+      taken[c.id] = 1;
+      if (c.status === "pending") pend.push(c); else if (c.status === "active") act.push(c);
+    });
+    storeVisits(pend.concat(act, archived));
+    clearRouteLinks();
+    renderLists();
+    return { p: pend.length, a: act.length };
+  }
+  // Pull Pending + Active only. fromStart: open the Route Planner after a successful load.
+  function loadCloudVisits(fromStart) {
+    if (cloudBusy) return Promise.resolve(false);
+    saveAllNoteBoxes(true);
+    var u;
+    try { u = cloudUrl(); } catch (e) { var m0 = cloudErrorMessage(e); if (!fromStart) cloudStatus(m0, "warn"); toast(m0, true, 4500); return Promise.resolve(false); }
+    u.searchParams.set("action", "loadRouteVisits");
+    u.searchParams.set("key", conn.key.trim());
+    setCloudBusy(true); if (!fromStart) cloudStatus(t("cloudLoading")); else toast(t("cloudLoading"), false, 2000);
+    return fetch(u.toString(), { method: "GET", redirect: "follow", cache: "no-store" })
+      .then(cloudJson)
+      .then(function (j) {
+        setCloudBusy(false);
+        var visits = Array.isArray(j.visits) ? j.visits : [];
+        var p = visits.filter(function (v) { return v && v.status === "pending"; }).length;
+        var a = visits.filter(function (v) { return v && v.status === "active"; }).length;
+        if (!p && !a) { var none = t("cloudNothing"); if (!fromStart) cloudStatus(none); toast(none, true, 4500); return false; }
+        if (!window.confirm(t("confirmLoadCloud", { p: p, a: a, when: cloudWhen(j.savedAt) }))) { if (!fromStart) cloudStatus(""); return false; }
+        var n = applyCloudVisits(visits);
+        if (fromStart) enterFromStart("planner");
+        var msg = t("cloudLoaded", { p: n.p, a: n.a });
+        cloudStatus(msg); toast(msg, false, 4000); playSound("coin");
+        return true;
+      }, function (err) {
+        setCloudBusy(false);
+        var m = cloudErrorMessage(err); if (!fromStart) cloudStatus(m, "warn"); toast(m, true, 5000);
+        return false;
+      });
+  }
+  $("cloud-save-btn").addEventListener("click", function () { saveToCloud(); });
+  $("cloud-load-btn").addEventListener("click", function () { loadCloudVisits(false); });
+  $("go-sync").addEventListener("click", function () { loadCloudVisits(true); });
+
   window.__rt = {
     t: t, settings: settings, loadVisits: loadVisits, loadQueue: loadQueue, flushSheetQueue: flushSheetQueue, syncVisitToSheet: syncVisitToSheet,
     buildSheetClient: buildSheetClient, buildRouteLinks: buildRouteLinks, backupJson: backupJson, voiceIntentUrl: voiceIntentUrl, voiceWebUrl: voiceWebUrl,
-    telUrl: telUrl, smsUrl: smsUrl, voiceSmsIntentUrl: voiceSmsIntentUrl, voiceSmsWebUrl: voiceSmsWebUrl, voiceSmsUrl: voiceSmsUrl, voiceSmsIntentUrlV18: voiceSmsIntentUrlV18, voiceOpenAppUrl: voiceOpenAppUrl, parsePhoton: parsePhoton, photonUrl: photonUrl, geoSteps: geoSteps, coordsFor: coordsFor, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit, saveAllNoteBoxes: saveAllNoteBoxes, noteBoxesDirty: noteBoxesDirty,
+    telUrl: telUrl, smsUrl: smsUrl, voiceSmsIntentUrl: voiceSmsIntentUrl, voiceSmsWebUrl: voiceSmsWebUrl, voiceSmsUrl: voiceSmsUrl, voiceSmsIntentUrlV18: voiceSmsIntentUrlV18, voiceOpenAppUrl: voiceOpenAppUrl, parsePhoton: parsePhoton, photonUrl: photonUrl, geoSteps: geoSteps, coordsFor: coordsFor, SUITE_CONN_KEY: SUITE_CONN_KEY, renderLists: renderLists, archiveVisit: archiveVisit, saveAllNoteBoxes: saveAllNoteBoxes, noteBoxesDirty: noteBoxesDirty, archiveAll: archiveAll, saveToCloud: saveToCloud, loadCloudVisits: loadCloudVisits, cloudVisitsForSave: cloudVisitsForSave,
     hasUnsavedWork: hasUnsavedWork, showUpdateBar: showUpdateBar
   };
 })();

@@ -83,12 +83,14 @@
         <div class="vlist" id="pending-list" data-list="pending"></div>
       </div>
       <p class="hint" id="pending-hint" data-i18n="pendingHint">Drag a visit by its handle into Active Visits.</p>
+      <button type="button" class="ghost small archive-all" id="archive-all-pending" data-sound="none"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.54 5.23 19.15 3.55A1.45 1.45 0 0 0 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23A1.98 1.98 0 0 0 3 6.5V19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5 6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z"/></svg><span data-i18n="archiveAllPending">Archive All Pending</span></button>
     </section>
 
     <section class="s" id="active-section">
       <h2><span data-i18n="activeTitle">Active Visits</span> <span class="count-badge" id="active-count">0</span></h2>
       <div class="vlist active" id="active-list" data-list="active"></div>
       <p class="hint" data-i18n="activeHint">The order here is the stop order. Press and hold a visit to archive it.</p>
+      <button type="button" class="ghost small archive-all" id="archive-all-active" data-sound="none"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.54 5.23 19.15 3.55A1.45 1.45 0 0 0 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23A1.98 1.98 0 0 0 3 6.5V19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5 6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z"/></svg><span data-i18n="archiveAllActive">Archive All Active</span></button>
     </section>
 
     <section class="s map-section" id="map-section">
@@ -98,6 +100,13 @@
       <button type="button" class="primary" id="route-btn"><span data-i18n="createRoute">Create Route</span></button>
       <button type="button" class="ghost archive-link" id="view-archive-btn"><span data-i18n="viewArchive">View Archive</span></button>
       <div id="route-links" class="route-links hidden"></div>
+    </section>
+
+    <!-- v1.9: cloud save / load, at the very bottom of the Route Planner -->
+    <section class="s cloud-section" id="cloud-section">
+      <button type="button" class="primary cloud-btn" id="cloud-save-btn" data-sound="none"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg><span data-i18n="saveToCloud">Save to Cloud</span></button>
+      <button type="button" class="ghost cloud-btn" id="cloud-load-btn" data-sound="none"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg><span data-i18n="loadCloudVisits">Load Cloud Visits</span></button>
+      <p class="hint" id="cloud-status"></p>
     </section>
   </div>
 
@@ -158,7 +167,7 @@
         <p class="hint" data-i18n="backupNote">The backup has your visits only. The connection key is never included.</p>
       </div>
     </section>
-    <p class="version" id="version-label">Routes · v1.8</p>
+    <p class="version" id="version-label">Routes · v1.9</p>
   </div>
   </div>
 
@@ -226,6 +235,10 @@
       <button type="button" class="big alt" id="go-settings" data-sound="none">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.5 7.5 0 0 0 .06-.94 7.5 7.5 0 0 0-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.5 7.5 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.130-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
         <span data-i18n="settings">Settings</span>
+      </button>
+      <button type="button" class="big alt" id="go-sync" data-sound="none">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>
+        <span data-i18n="syncFromCloud">Sync from Cloud</span>
       </button>
     </div>
     <p class="start-version" id="start-version">v1.0</p>

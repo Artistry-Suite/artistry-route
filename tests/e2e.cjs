@@ -38,7 +38,7 @@ async function main() {
   await sleep(800);
   const browser = await chromium.launch();
   const env = makeEnv(seedRows(40), { key: KEY });
-  const sheetLog = []; let offline = false; const forbidden = [];
+  const sheetLog = []; let offline = false; let cloudOldScript = false; const forbidden = [];
   const geoTimes = []; const geoAsked = []; const tileMemo = new Map(); const photonLog = []; let photonFail = false, nomDown = false;
 
   const feat = (lon, lat, p) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: Object.assign({ countrycode: 'US', state: 'Florida' }, p) });
@@ -74,8 +74,16 @@ async function main() {
     await ctx.route('https://script.google.com/**', r => { forbidden.push(r.request().url()); r.abort(); });
     await ctx.route('https://mock-gas.invalid/**', async route => {
       const u = new URL(route.request().url()); const p = Object.fromEntries(u.searchParams.entries());
+      const req = route.request();
+      if (req.method() === 'POST') {
+        let body = {}; try { body = JSON.parse(req.postData() || '{}'); } catch (e) {}
+        if (offline) { sheetLog.push({ method: 'POST', action: body.action, dropped: true }); return route.abort('internetdisconnected'); }
+        const reply = cloudOldScript ? { ok: false, error: 'unknown action' } : env.post(body);
+        sheetLog.push({ method: 'POST', action: body.action, contentType: req.headers()['content-type'] || '', body, reply });
+        return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(reply) });
+      }
       if (offline) { sheetLog.push({ ...p, dropped: true }); return route.abort('internetdisconnected'); }
-      const reply = env.call(p);
+      const reply = (cloudOldScript && p.action === 'loadRouteVisits') ? { ok: false, error: 'unknown action' } : env.call(p);
       sheetLog.push({ ...p, client: p.client ? JSON.parse(p.client) : undefined, reply });
       route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(reply) });
     });
@@ -124,7 +132,7 @@ async function main() {
   {
     const { ctx, page } = await newPage();
     await shot(page, '01-main-screen.png');
-    check('start screen logo is Routes and the version is v1.8', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.8');
+    check('start screen logo is Routes and the version is v1.9', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.9');
     const title = await page.title();
     check('document title is Routes', title === 'Routes');
 
@@ -782,7 +790,7 @@ async function main() {
       await waitController(page, 12000);
       await sleep(400);
       const before = (await page.textContent('#start-version') || '').trim();
-      check('preview starts at v1.8 before the test bump', before === 'v1.8');
+      check('preview starts at v1.9 before the test bump', before === 'v1.9');
       let loads = 0;
       page.on('load', () => { loads++; });
       bumpTmp('v1.5-next', 'artistry-route-v1-5-next');
@@ -836,7 +844,7 @@ async function main() {
 
     // --- offline navigation still loads ---
     {
-      bumpTmp('v1.8', 'artistry-route-v1-8'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
+      bumpTmp('v1.9', 'artistry-route-v1-9'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
       // Use a fresh cache name already on disk? The TMP app.js may be v1.4-bar. That's fine: install that SW, then go offline and reload.
       const { ctx, page } = await newPage({ sw: true, base: BASE2, init: connInit });
       await waitController(page, 12000);
@@ -1378,6 +1386,195 @@ async function main() {
       await ctx.close();
     }
     check('v1.7 screenshots were written', ['notes-card-dark.png', 'notes-card-light.png', 'notes-saved-dark.png', 'notes-saved-light.png', 'gutter-planner-dark.png', 'gutter-planner-light.png'].every(f => fs.existsSync(path.join(PREVIEW, f))));
+  }
+
+
+  /* ===== v1.9 preview: Archive All, Save to Cloud, Load Cloud Visits, Sync from Cloud ===== */
+  {
+    const PREVIEW = process.env.PREVIEW_V19 || '/workspace/artistry-route-preview/v1.9';
+    fs.mkdirSync(PREVIEW, { recursive: true });
+    const visits = [
+      { id: 'p1', name: 'Pending Paula', street: '250 Lighthouse Dr', city: 'Jupiter', state: 'FL', zip: '33458', phone: '5615551005', note: 'Ring the side bell', status: 'pending' },
+      { id: 'p2', name: 'Pending Pete', street: '12 Palm Way', city: 'Tequesta', state: 'FL', zip: '33469', phone: '', note: '', status: 'pending' },
+      { id: 'n1', name: 'Maria Alvarez', street: '137 Oak St', city: 'Palm Beach Gardens', state: 'FL', zip: '33410', phone: '(561) 555-1001', note: 'Gate code 4412', status: 'active', clientId: 'C-0001' },
+      { id: 'n2', name: 'Mike Bergeron', street: '67 West Palm Ave', city: 'Lake Worth', state: 'FL', zip: '33467', phone: '5615551002', note: '', status: 'active' },
+      { id: 'n3', name: 'Street Only Sam', street: 'Hood Road', city: 'Palm Beach Gardens', state: 'FL', zip: '33418', phone: '5615551004', note: 'Call first', status: 'active' },
+      { id: 'a1', name: 'Archived Andy', street: '88 Palm Way', city: 'Jupiter', state: 'FL', zip: '33458', note: 'Old note', status: 'archived', visited: '2026-12-10', archivedAt: '2026-12-10T15:00:00.000Z' }
+    ];
+    const initFor = (vs, conn) => ({ fn: ([v, c, u, k]) => { if (!sessionStorage.getItem('seeded19')) { localStorage.setItem('route-visits', JSON.stringify(v)); sessionStorage.setItem('seeded19', '1'); } localStorage.setItem('route-settings', JSON.stringify({ lang: 'en', theme: 'dark' })); if (c) localStorage.setItem('artistry-suite-connection', JSON.stringify({ url: u, key: k })); }, arg: [vs, conn, MOCK_URL, KEY] });
+    const V = async page => JSON.parse(await ls(page, 'route-visits') || '[]');
+    const ids = (list, st) => list.filter(v => v.status === st).map(v => v.id).join(',');
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    const shotTo = async (page, name) => { await page.evaluate(() => document.getElementById('toast').classList.remove('show')); await sleep(250); await page.screenshot({ path: path.join(PREVIEW, name) }); };
+    const clientsBefore = JSON.stringify(env.grid);
+
+    // start screen
+    {
+      const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, init: initFor(visits, true) });
+      check('v1.9: start screen shows a Sync from Cloud button with a cloud icon', await page.isVisible('#go-sync') && (await page.textContent('#go-sync')).trim() === 'Sync from Cloud' && (await page.$('#go-sync svg')) !== null);
+      const order = await page.$$eval('.start-btns button', bs => bs.map(b => b.id).join(','));
+      check('v1.9: Sync from Cloud sits with Route Planner, Archive and Settings on the start screen', order === 'go-planner,go-archive,go-settings,go-sync', order);
+      await shotTo(page, 'start-screen.png');
+      await go(page, 'go-planner'); await sleep(1500);
+      check('v1.9: Archive All Pending and Archive All Active buttons are shown and enabled when the lists have visits', await page.isVisible('#archive-all-pending') && await page.isVisible('#archive-all-active') && !(await page.isDisabled('#archive-all-pending')) && !(await page.isDisabled('#archive-all-active')));
+      await page.evaluate(() => document.getElementById('pending-section').scrollIntoView({ block: 'start' })); await sleep(300);
+      await shotTo(page, 'archive-all-buttons.png');
+      const bottom = await page.evaluate(() => { const m = document.getElementById('map-section'), c = document.getElementById('cloud-section'); const s = document.getElementById('cloud-save-btn'), l = document.getElementById('cloud-load-btn'); return { afterMap: !!(m.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING), lastSection: c.parentElement.lastElementChild === c || c.nextElementSibling === null, saveAboveLoad: s.getBoundingClientRect().bottom <= l.getBoundingClientRect().top + 1, icon: !!s.querySelector('svg'), saveText: s.textContent.trim(), loadText: l.textContent.trim(), right: Math.max(s.getBoundingClientRect().right, l.getBoundingClientRect().right), limit: innerWidth - 30 }; });
+      check('v1.9: Save to Cloud (with cloud icon) is at the very bottom of the planner, with Load Cloud Visits directly underneath, clear of the right strip', bottom.afterMap && bottom.saveAboveLoad && bottom.icon && bottom.saveText === 'Save to Cloud' && bottom.loadText === 'Load Cloud Visits' && bottom.right <= bottom.limit + 0.5, JSON.stringify(bottom));
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await sleep(400);
+      await shotTo(page, 'cloud-buttons.png');
+      await go(page, 'home-btn'); await go(page, 'go-settings');
+      await page.click('[data-setting="lang"][data-value="es"]'); await sleep(300);
+      await go(page, 'home-btn'); await sleep(400);
+      const esStart = (await page.textContent('#go-sync')).trim();
+      await go(page, 'go-planner'); await sleep(800);
+      const es = await page.evaluate(() => ['go-sync', 'archive-all-pending', 'archive-all-active', 'cloud-save-btn', 'cloud-load-btn'].map(id => document.getElementById(id).textContent.trim()).join(' | '));
+      check('v1.9: new buttons are translated in Spanish', es.replace(/^[^|]*\|/, esStart + ' |') === 'Sincronizar desde la Nube | Archivar Todas las Pendientes | Archivar Todas las Activas | Guardar en la Nube | Cargar Visitas de la Nube', es);
+      await ctx.close();
+    }
+
+    // Archive All
+    {
+      const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, init: initFor(visits, true) });
+      const dialogs = []; let accept = false;
+      await page.evaluate(() => { window.__confirms = []; window.__accept = false; window.confirm = m => { window.__confirms.push(m); return window.__accept; }; });
+      const readDialogs = async () => { const d = await page.evaluate(() => window.__confirms); dialogs.splice(0, dialogs.length, ...d); };
+      const setAccept = a => page.evaluate(a => { window.__accept = a; }, a);
+      await go(page, 'go-planner'); await sleep(1500);
+      // type a note in an open card, then archive all active: the note must be saved first
+      await page.click('#active-list .vrow[data-id="n2"] b'); await sleep(400);
+      await page.fill('textarea.xnote[data-note-for="n2"]', 'Dog in yard');
+      await setAccept(false);
+      await page.click('#archive-all-active'); await sleep(400);
+      let v = await V(page);
+      check('v1.9: Archive All Active asks "Archive all 3 Active visits?" and cancelling changes nothing', (await readDialogs(), dialogs[0]) === 'Archive all 3 Active visits?' && ids(v, 'active') === 'n1,n2,n3', dialogs.join(' / '));
+      await setAccept(true);
+      await page.click('#archive-all-active'); await sleep(600);
+      v = await V(page);
+      const arch = v.filter(x => x.status === 'archived');
+      check('v1.9: confirming archives every Active visit with today\'s visited date and archivedAt, keeping notes (including the unsaved one)', ids(v, 'active') === '' && ['n1', 'n2', 'n3'].every(id => { const x = v.find(y => y.id === id); return x && x.status === 'archived' && x.visited === today && !!x.archivedAt; }) && v.find(x => x.id === 'n2').note === 'Dog in yard' && v.find(x => x.id === 'n1').note === 'Gate code 4412' && v.find(x => x.id === 'a1').visited === '2026-12-10', JSON.stringify(arch.map(x => [x.id, x.visited, x.note])));
+      check('v1.9: Archive All Active leaves Pending untouched and shows a toast', ids(v, 'pending') === 'p1,p2' && /Archived 3 active visits/.test(await page.textContent('#toast')), await page.textContent('#toast'));
+      check('v1.9: Archive All Active is disabled once Active is empty', await page.isDisabled('#archive-all-active'));
+      await page.click('#archive-all-pending'); await sleep(600);
+      v = await V(page);
+      check('v1.9: Archive All Pending asks "Archive all 2 Pending visits?" and archives them with notes kept', (await readDialogs(), dialogs[dialogs.length - 1]) === 'Archive all 2 Pending visits?' && ids(v, 'pending') === '' && v.find(x => x.id === 'p1').status === 'archived' && v.find(x => x.id === 'p1').note === 'Ring the side bell' && v.filter(x => x.status === 'archived').length === 6 && /Archived 2 pending visits/.test(await page.textContent('#toast')), dialogs.join(' / '));
+      check('v1.9: Archive All Pending is disabled once Pending is empty', await page.isDisabled('#archive-all-pending'));
+      await ctx.close();
+    }
+
+    // Save to Cloud
+    {
+      const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, init: initFor(visits, true) });
+      await go(page, 'go-planner'); await sleep(1500);
+      await page.click('#active-list .vrow[data-id="n2"] b'); await sleep(400);
+      await page.fill('textarea.xnote[data-note-for="n2"]', 'Side gate');
+      const n0 = sheetLog.length;
+      await page.click('#cloud-save-btn'); await sleep(1500);
+      const posts = sheetLog.slice(n0).filter(x => x.method === 'POST');
+      const b = posts[0] && posts[0].body;
+      const sent = b && Array.isArray(b.visits) ? b.visits : [];
+      check('v1.9: Save to Cloud sends one POST with text/plain and action saveRouteVisits, savedBy Route', posts.length === 1 && /^text\/plain/.test(posts[0].contentType) && b.action === 'saveRouteVisits' && b.savedBy === 'Route' && b.key === KEY, JSON.stringify(posts.map(x => [x.contentType, x.body && x.body.action])));
+      check('v1.9: the cloud save includes Pending, Active and Archive in order, with the just-typed note saved first', sent.map(x => x.id).join(',') === 'p1,p2,n1,n2,n3,a1' && sent.find(x => x.id === 'n2').note === 'Side gate', sent.map(x => x.id).join(','));
+      check('v1.9: no visit sent to the cloud carries a key field', sent.every(x => !('key' in x) && !('sheetKey' in x)));
+      const tab = env.tab('Routes Visits') || [];
+      check('v1.9: the mocked Routes Visits tab has the header and one row per visit, and no key anywhere in it', tab[0] && tab[0][0] === 'Status' && tab[0][13] === 'Record JSON' && tab.filter(r => r[0] === 'pending' || r[0] === 'active' || r[0] === 'archived').length === 6 && JSON.stringify(tab).indexOf(KEY) < 0, JSON.stringify(tab[0]));
+      check('v1.9: success toast shows the counts', /Saved to cloud · 2 pending, 3 active, 1 archived/.test(await page.textContent('#toast')), await page.textContent('#toast'));
+      check('v1.9: saving to the cloud did not change the Clients tab', JSON.stringify(env.grid) === clientsBefore);
+
+      // error: old script
+      cloudOldScript = true;
+      await page.click('#cloud-save-btn'); await sleep(1200);
+      check('v1.9: if the sheet script is the old one, Save to Cloud says the script needs the v1.9 update', /needs the v1.9 update/.test(await page.textContent('#toast')), await page.textContent('#toast'));
+      await page.click('#cloud-load-btn'); await sleep(1200);
+      check('v1.9: if the sheet script is the old one, Load Cloud Visits says the script needs the v1.9 update', /needs the v1.9 update/.test(await page.textContent('#toast')), await page.textContent('#toast'));
+      cloudOldScript = false;
+      offline = true;
+      await page.click('#cloud-save-btn'); await sleep(1200);
+      check('v1.9: offline, Save to Cloud shows a connection error', /Couldn't reach the cloud/.test(await page.textContent('#toast')), await page.textContent('#toast'));
+      offline = false;
+      check('v1.9: the Save button is enabled again after errors', !(await page.isDisabled('#cloud-save-btn')));
+      await ctx.close();
+    }
+    // wrong key + not configured
+    {
+      const badConn = { fn: ([v, u]) => { if (!sessionStorage.getItem('seeded19')) { localStorage.setItem('route-visits', JSON.stringify(v)); sessionStorage.setItem('seeded19', '1'); } localStorage.setItem('artistry-suite-connection', JSON.stringify({ url: u, key: 'wrong-key' })); }, arg: [visits, MOCK_URL] };
+      const { ctx, page } = await newPage({ init: badConn });
+      await go(page, 'go-planner'); await sleep(1200);
+      await page.click('#cloud-save-btn'); await sleep(1200);
+      check('v1.9: a wrong key shows the key error on Save to Cloud', /rejected the key/.test(await page.textContent('#toast')), await page.textContent('#toast'));
+      await ctx.close();
+    }
+    {
+      const { ctx, page } = await newPage({ init: initFor(visits, false) });
+      await page.evaluate(() => localStorage.removeItem('artistry-suite-connection'));
+      await page.reload(); await sleep(600);
+      await go(page, 'go-planner'); await sleep(1200);
+      const n0 = sheetLog.length;
+      await page.click('#cloud-save-btn'); await sleep(600);
+      check('v1.9: without a connection, Save to Cloud points to Settings > Client list connection and sends nothing', /Settings > Client list connection/.test(await page.textContent('#toast')) && sheetLog.length === n0, await page.textContent('#toast'));
+      await ctx.close();
+    }
+
+    // Load Cloud Visits on a "second device" with different local lists and its own archive
+    {
+      const local = [
+        { id: 'lp1', name: 'Local Pending', street: '1 Oak St', city: 'Jupiter', state: 'FL', zip: '33458', status: 'pending' },
+        { id: 'la1', name: 'Local Active', street: '2 Oak St', city: 'Jupiter', state: 'FL', zip: '33458', status: 'active' },
+        { id: 'lz1', name: 'Local Archived', street: '3 Oak St', city: 'Jupiter', state: 'FL', zip: '33458', status: 'archived', visited: '2026-12-01', archivedAt: '2026-12-01T15:00:00.000Z' }
+      ];
+      const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, init: initFor(local, true) });
+      const dialogs = []; let accept = false;
+      await page.evaluate(() => { window.__confirms = []; window.__accept = false; window.confirm = m => { window.__confirms.push(m); return window.__accept; }; });
+      const readDialogs = async () => { const d = await page.evaluate(() => window.__confirms); dialogs.splice(0, dialogs.length, ...d); };
+      const setAccept = a => page.evaluate(a => { window.__accept = a; }, a);
+      await go(page, 'go-planner'); await sleep(1200);
+      await page.click('#cloud-load-btn'); await sleep(1500);
+      let v = await V(page);
+      await readDialogs(); const d0 = dialogs[0] || '';
+      check('v1.9: Load Cloud Visits asks with cloud counts and the saved time in New York time', /^Load 2 pending and 3 active visits from the cloud \(saved \w{3} \d{1,2}, 2026, \d{1,2}:\d{2}\s?[AP]M ET\)\? This replaces your current Pending and Active lists on this device\. Your Archive stays untouched\.$/.test(d0), d0);
+      check('v1.9: cancelling Load Cloud Visits leaves local visits untouched', ids(v, 'pending') === 'lp1' && ids(v, 'active') === 'la1' && ids(v, 'archived') === 'lz1', JSON.stringify(v.map(x => [x.id, x.status])));
+      await setAccept(true);
+      await page.click('#cloud-load-btn'); await sleep(2500);
+      v = await V(page);
+      check('v1.9: confirming replaces Pending and Active with the cloud ones in cloud order, notes and Client ID kept', ids(v, 'pending') === 'p1,p2' && ids(v, 'active') === 'n1,n2,n3' && v.find(x => x.id === 'p1').note === 'Ring the side bell' && v.find(x => x.id === 'n2').note === 'Side gate' && v.find(x => x.id === 'n1').clientId === 'C-0001', JSON.stringify(v.map(x => [x.id, x.status, x.note])));
+      check('v1.9: loading keeps this device\'s Archive untouched', ids(v, 'archived') === 'lz1');
+      check('v1.9: load toast shows counts', /Loaded from cloud · 2 pending, 3 active/.test(await page.textContent('#toast')), await page.textContent('#toast'));
+      await sleep(3000); const located = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('route-geocode') || '{}')).filter(g => g && g.lat != null).length + JSON.parse(localStorage.getItem('route-visits')).filter(x => x.status === 'active' && x.lat != null).length);
+      check('v1.9: loaded active visits get located on the map', located >= 1, 'located=' + located);
+      await ctx.close();
+    }
+
+    // Start screen Sync from Cloud
+    {
+      const local = [
+        { id: 'lp1', name: 'Local Pending', street: '1 Oak St', city: 'Jupiter', state: 'FL', zip: '33458', status: 'pending' },
+        { id: 'lz1', name: 'Local Archived', street: '3 Oak St', city: 'Jupiter', state: 'FL', zip: '33458', status: 'archived', visited: '2026-12-01' }
+      ];
+      const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, init: initFor(local, true) });
+      const dialogs = [];
+      await page.evaluate(() => { window.__confirms = []; window.confirm = m => { window.__confirms.push(m); return true; }; });
+      const readDialogs = async () => { const d = await page.evaluate(() => window.__confirms); dialogs.splice(0, dialogs.length, ...d); };
+      await page.click('#go-sync'); await sleep(2500);
+      const v = await V(page);
+      check('v1.9: Sync from Cloud on the start screen asks the same confirmation', /^Load 2 pending and 3 active visits from the cloud/.test((await readDialogs(), dialogs[0]) || ''), dialogs[0]);
+      check('v1.9: Sync from Cloud replaces Pending and Active, keeps the Archive, and opens the Route Planner', ids(v, 'pending') === 'p1,p2' && ids(v, 'active') === 'n1,n2,n3' && ids(v, 'archived') === 'lz1' && await page.isVisible('#view-planner') && !(await page.isVisible('#start')), JSON.stringify(v.map(x => [x.id, x.status])));
+      await ctx.close();
+    }
+
+    // cloud with nothing pending/active must not wipe local lists
+    {
+      const r = env.post({ action: 'saveRouteVisits', key: KEY, visits: [{ id: 'zz', status: 'archived', name: 'Only archived' }] });
+      const local = [{ id: 'lp1', name: 'Local Pending', street: '1 Oak St', city: 'Jupiter', state: 'FL', zip: '33458', status: 'pending' }];
+      const { ctx, page } = await newPage({ init: initFor(local, true) });
+      await page.evaluate(() => { window.__confirms = []; window.confirm = m => { window.__confirms.push(m); return true; }; });
+      await go(page, 'go-planner'); await sleep(1200);
+      await page.click('#cloud-load-btn'); await sleep(1500);
+      const v = await V(page);
+      check('v1.9: if the cloud has no Pending or Active visits, a friendly toast shows and local visits are not wiped', r.ok && (await page.evaluate(() => window.__confirms.length)) === 0 && ids(v, 'pending') === 'lp1' && /no saved Pending or Active/.test(await page.textContent('#toast')), await page.textContent('#toast'));
+      await ctx.close();
+    }
+    check('v1.9: no request reached the real Apps Script', forbidden.length === 0, forbidden.join(','));
+    check('v1.9 screenshots were written', ['start-screen.png', 'archive-all-buttons.png', 'cloud-buttons.png'].every(f => fs.existsSync(path.join(PREVIEW, f))));
   }
 
   await browser.close(); server.kill();
