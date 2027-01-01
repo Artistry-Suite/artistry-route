@@ -132,7 +132,7 @@ async function main() {
   {
     const { ctx, page } = await newPage();
     await shot(page, '01-main-screen.png');
-    check('start screen logo is Routes and the version is v1.9', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.9');
+    check('start screen logo is Routes and the version is v1.10', /Routes/i.test(await page.getAttribute('#start-logo', 'alt') || '') && (await page.textContent('#start-version')).trim() === 'v1.10');
     const title = await page.title();
     check('document title is Routes', title === 'Routes');
 
@@ -790,7 +790,7 @@ async function main() {
       await waitController(page, 12000);
       await sleep(400);
       const before = (await page.textContent('#start-version') || '').trim();
-      check('preview starts at v1.9 before the test bump', before === 'v1.9');
+      check('preview starts at v1.10 before the test bump', before === 'v1.10');
       let loads = 0;
       page.on('load', () => { loads++; });
       bumpTmp('v1.5-next', 'artistry-route-v1-5-next');
@@ -844,7 +844,7 @@ async function main() {
 
     // --- offline navigation still loads ---
     {
-      bumpTmp('v1.9', 'artistry-route-v1-9'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
+      bumpTmp('v1.10', 'artistry-route-v1-10'); // back to the shipped name so ASSETS match the on-disk tree... files already have ASSETS, only CACHE/version changed
       // Use a fresh cache name already on disk? The TMP app.js may be v1.4-bar. That's fine: install that SW, then go offline and reload.
       const { ctx, page } = await newPage({ sw: true, base: BASE2, init: connInit });
       await waitController(page, 12000);
@@ -1531,7 +1531,7 @@ async function main() {
       await page.click('#cloud-load-btn'); await sleep(1500);
       let v = await V(page);
       await readDialogs(); const d0 = dialogs[0] || '';
-      check('v1.9: Load Cloud Visits asks with cloud counts and the saved time in New York time', /^Load 2 pending and 3 active visits from the cloud \(saved \w{3} \d{1,2}, 2026, \d{1,2}:\d{2}\s?[AP]M ET\)\? This replaces your current Pending and Active lists on this device\. Your Archive stays untouched\.$/.test(d0), d0);
+      check('v1.9: Load Cloud Visits asks with cloud counts and the saved time in New York time', /^Load 2 pending and 3 active visits from the cloud \(saved \w{3} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s?[AP]M ET\)\? This replaces your current Pending and Active lists on this device\. Your Archive stays untouched\.$/.test(d0), d0);
       check('v1.9: cancelling Load Cloud Visits leaves local visits untouched', ids(v, 'pending') === 'lp1' && ids(v, 'active') === 'la1' && ids(v, 'archived') === 'lz1', JSON.stringify(v.map(x => [x.id, x.status])));
       await setAccept(true);
       await page.click('#cloud-load-btn'); await sleep(2500);
@@ -1575,6 +1575,41 @@ async function main() {
     }
     check('v1.9: no request reached the real Apps Script', forbidden.length === 0, forbidden.join(','));
     check('v1.9 screenshots were written', ['start-screen.png', 'archive-all-buttons.png', 'cloud-buttons.png'].every(f => fs.existsSync(path.join(PREVIEW, f))));
+  }
+
+  /* ===== v1.10 preview: copyright footer and pop-up ===== */
+  {
+    const PREVIEW = process.env.PREVIEW_V110 || '/workspace/artistry-route-preview/v1.10';
+    fs.mkdirSync(PREVIEW, { recursive: true });
+    const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, init: { fn: () => localStorage.setItem('route-settings', JSON.stringify({ lang: 'en', theme: 'dark' })), arg: null } });
+    await sleep(300);
+    const layout = async () => page.evaluate(() => {
+      const f = document.getElementById('copyright'), r = f.getBoundingClientRect(), cs = getComputedStyle(f), st = document.getElementById('start');
+      const overlap = id => { const b = document.getElementById(id).getBoundingClientRect(); return r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top; };
+      return { text: f.textContent.trim(), lines: r.height, scroll: Math.max(document.documentElement.scrollHeight, st.scrollHeight), fits: f.scrollWidth <= f.clientWidth + 1, bottom: r.bottom, right: r.right, sync: overlap('go-sync'), hub: overlap('hub-btn'), align: cs.textAlign, size: parseFloat(cs.fontSize), pageScroll: window.scrollY };
+    });
+    const l = await layout();
+    check('v1.10: start screen copyright footer is one small centered line, without scrolling or overlapping Sync from Cloud or Hub', l.text === '© 2026–2027 Artistry Pavers, L.L.C. All rights reserved.' && l.lines <= 16 && l.fits && l.align === 'center' && l.size <= 12 && l.scroll <= 844 && l.bottom <= 844 && l.right <= 360.5 && !l.sync && !l.hub, JSON.stringify(l));
+    await page.screenshot({ path: path.join(PREVIEW, 'start-footer.png') });
+    await page.click('#copyright'); await sleep(200);
+    const pop = await page.evaluate(() => ({ open: !document.getElementById('copyright-overlay').classList.contains('hidden'), top: !!document.elementFromPoint(innerWidth / 2, innerHeight / 2).closest('#copyright-overlay'), text: document.getElementById('copyright-text').textContent.trim(), close: document.getElementById('copyright-close').textContent.trim() }));
+    const license = fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8').trim();
+    await page.click('#copyright-close'); await sleep(150);
+    const closed = await page.$eval('#copyright-overlay', e => e.classList.contains('hidden'));
+    check('v1.10: tapping the copyright footer opens the full notice matching LICENSE, and Close closes it', pop.open && pop.top && pop.text === license && pop.close === 'Close' && closed, JSON.stringify(pop));
+    await ctx.close();
+  }
+  {
+    const { ctx, page } = await newPage({ viewport: { width: 390, height: 844 }, init: { fn: () => localStorage.setItem('route-settings', JSON.stringify({ lang: 'es', theme: 'dark' })), arg: null } });
+    const footer = (await page.textContent('#copyright')).trim();
+    await page.click('#copyright'); await sleep(200);
+    const text = (await page.textContent('#copyright-text')).trim(), close = (await page.textContent('#copyright-close')).trim();
+    const lines = await page.$eval('#copyright', f => ({ h: f.getBoundingClientRect().height, fits: f.scrollWidth <= f.clientWidth + 1 }));
+    await page.click('#copyright-close');
+    const license = fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8').trim();
+    const headers = ['app.js', 'sw.js', 'style.css', 'index.html'].every(f => fs.readFileSync(path.join(ROOT, f), 'utf8').split('\n').slice(0, 2).some(l => l.includes(license)));
+    check('v1.10: Spanish copyright footer and pop-up, and LICENSE text in file headers', footer === '© 2026–2027 Artistry Pavers, L.L.C. Todos los derechos reservados.' && text.startsWith('Derechos de autor © 2026–2027') && close === 'Cerrar' && lines.h <= 16 && lines.fits && headers, JSON.stringify({ footer, close, lines, headers }));
+    await ctx.close();
   }
 
   await browser.close(); server.kill();

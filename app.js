@@ -1,7 +1,8 @@
+/* Copyright © 2026–2027 Artistry Pavers, L.L.C. All rights reserved. This software, including its code, design, graphics, icons and written content, is the property of Artistry Pavers, L.L.C. No part of it may be copied, modified, distributed, or used to create other works without prior written permission from Artistry Pavers, L.L.C. The Artistry Pavers and Artistry Suite names and logos are the property of Artistry Pavers, L.L.C. */
 /* Artistry Route — plan site visits: client list, Pending / Active visits, map, Google Maps route */
 (function () {
   "use strict";
-  var APP_VERSION = "v1.9";
+  var APP_VERSION = "v1.10";
   var APP_NAME = "Route";                       // addedBy / updatedBy on every sheet write
   var SETTINGS_KEY = "route-settings";
   var SUITE_CONN_KEY = "artistry-suite-connection"; // shared with the other Artistry apps on this origin
@@ -98,7 +99,11 @@
       cloudNothing: "The cloud has no saved Pending or Active visits yet. Nothing was changed.",
       confirmLoadCloud: "Load {p} pending and {a} active visits from the cloud (saved {when})? This replaces your current Pending and Active lists on this device. Your Archive stays untouched.",
       cloudLoaded: "Loaded from cloud · {p} pending, {a} active",
-      cloudUnknownTime: "at an unknown time"
+      cloudUnknownTime: "at an unknown time",
+      copyright: "© 2026–2027 Artistry Pavers, L.L.C. All rights reserved.",
+      copyrightTitle: "Copyright notice",
+      copyrightText: "Copyright © 2026–2027 Artistry Pavers, L.L.C. All rights reserved. This software, including its code, design, graphics, icons and written content, is the property of Artistry Pavers, L.L.C. No part of it may be copied, modified, distributed, or used to create other works without prior written permission from Artistry Pavers, L.L.C. The Artistry Pavers and Artistry Suite names and logos are the property of Artistry Pavers, L.L.C.",
+      copyrightClose: "Close"
     },
     es: {
       home: "Inicio", hub: "Central", muteAria: "Silenciar sonidos", unmuteAria: "Activar sonidos",
@@ -181,7 +186,11 @@
       cloudNothing: "La nube todavía no tiene visitas pendientes ni activas guardadas. No se cambió nada.",
       confirmLoadCloud: "¿Cargar {p} pendientes y {a} activas desde la nube (guardadas {when})? Esto reemplaza sus listas actuales de Pendientes y Activas en este dispositivo. Su Archivo no se toca.",
       cloudLoaded: "Cargado desde la nube · {p} pendientes, {a} activas",
-      cloudUnknownTime: "en un momento desconocido"
+      cloudUnknownTime: "en un momento desconocido",
+      copyright: "© 2026–2027 Artistry Pavers, L.L.C. Todos los derechos reservados.",
+      copyrightTitle: "Aviso de derechos de autor",
+      copyrightText: "Derechos de autor © 2026–2027 Artistry Pavers, L.L.C. Todos los derechos reservados. Este software, incluidos su código, diseño, gráficos, iconos y contenido escrito, es propiedad de Artistry Pavers, L.L.C. Ninguna parte de este software puede copiarse, modificarse, distribuirse ni utilizarse para crear otras obras sin el permiso previo por escrito de Artistry Pavers, L.L.C. Los nombres y logotipos de Artistry Pavers y Artistry Suite son propiedad de Artistry Pavers, L.L.C.",
+      copyrightClose: "Cerrar"
     }
   };
 
@@ -1670,6 +1679,38 @@
   $("cloud-save-btn").addEventListener("click", function () { saveToCloud(); });
   $("cloud-load-btn").addEventListener("click", function () { loadCloudVisits(false); });
   $("go-sync").addEventListener("click", function () { loadCloudVisits(true); });
+
+  /* ---------------- copyright notice ---------------- */
+  (function bindCopyright() {
+    var trigger = $("copyright"), overlay = $("copyright-overlay"), closeBtn = $("copyright-close");
+    function isOpen() { return !overlay.classList.contains("hidden"); }
+    function open() {
+      overlay.classList.remove("hidden");
+      overlay.querySelector(".copyright-dialog").scrollTop = 0;
+      closeBtn.focus();
+    }
+    function close() {
+      if (!isOpen()) return;
+      overlay.classList.add("hidden");
+      trigger.focus();
+    }
+    trigger.addEventListener("click", open);
+    trigger.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+    });
+    closeBtn.addEventListener("click", close);
+    overlay.addEventListener("click", function (e) { if (e.target === overlay) close(); });
+    document.addEventListener("keydown", function (e) {
+      if (!isOpen()) return;
+      if (e.key === "Escape") { e.preventDefault(); close(); }
+      else if (e.key === "Tab") {
+        e.preventDefault();
+        var dialog = $("copyright-dialog");
+        (document.activeElement === closeBtn ? dialog : closeBtn).focus();
+      }
+    });
+  })();
+
 
   window.__rt = {
     t: t, settings: settings, loadVisits: loadVisits, loadQueue: loadQueue, flushSheetQueue: flushSheetQueue, syncVisitToSheet: syncVisitToSheet,

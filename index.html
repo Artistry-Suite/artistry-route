@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- Copyright © 2026–2027 Artistry Pavers, L.L.C. All rights reserved. This software, including its code, design, graphics, icons and written content, is the property of Artistry Pavers, L.L.C. No part of it may be copied, modified, distributed, or used to create other works without prior written permission from Artistry Pavers, L.L.C. The Artistry Pavers and Artistry Suite names and logos are the property of Artistry Pavers, L.L.C. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -167,7 +168,7 @@
         <p class="hint" data-i18n="backupNote">The backup has your visits only. The connection key is never included.</p>
       </div>
     </section>
-    <p class="version" id="version-label">Routes · v1.9</p>
+    <p class="version" id="version-label">Routes · v1.10</p>
   </div>
   </div>
 
@@ -241,7 +242,8 @@
         <span data-i18n="syncFromCloud">Sync from Cloud</span>
       </button>
     </div>
-    <p class="start-version" id="start-version">v1.0</p>
+    <p class="start-version" id="start-version">v1.10</p>
+    <p class="copyright" id="copyright" data-i18n="copyright" role="button" tabindex="0" aria-haspopup="dialog" aria-controls="copyright-dialog">© 2026–2027 Artistry Pavers, L.L.C. All rights reserved.</p>
   </div>
 
   <!-- row menu / long-press popover / call chooser -->
@@ -272,6 +274,14 @@
       <span data-i18n="callVoice">Google Voice</span>
     </a>
     <button type="button" class="ghost small" id="sms-cancel" data-i18n="cancel">Cancel</button>
+  </div>
+
+  <div class="copyright-overlay hidden" id="copyright-overlay">
+    <div class="copyright-dialog" id="copyright-dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="copyright-title">
+      <h2 id="copyright-title" data-i18n="copyrightTitle">Copyright notice</h2>
+      <p id="copyright-text" data-i18n="copyrightText">Copyright © 2026–2027 Artistry Pavers, L.L.C. All rights reserved. This software, including its code, design, graphics, icons and written content, is the property of Artistry Pavers, L.L.C. No part of it may be copied, modified, distributed, or used to create other works without prior written permission from Artistry Pavers, L.L.C. The Artistry Pavers and Artistry Suite names and logos are the property of Artistry Pavers, L.L.C.</p>
+      <button type="button" class="primary" id="copyright-close" data-i18n="copyrightClose">Close</button>
+    </div>
   </div>
 
   <div id="toast" role="status" aria-live="polite"></div>
